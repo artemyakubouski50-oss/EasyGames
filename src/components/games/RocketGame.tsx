@@ -25,7 +25,7 @@ export const RocketGame: React.FC<RocketGameProps> = ({
   const [bet, setBet] = useState(50);
   const [phase, setPhase] = useState<'idle' | 'flying' | 'cashed' | 'crashed'>('idle');
   const [multiplier, setMultiplier] = useState(1);
-  const [history, setHistory] = useState<number[]>([2.45, 1.32, 4.18, 1.84, 3.05]);
+  const [history, setHistory] = useState<number[]>([1.42, 1.09, 2.18, 1.24, 1.65]);
   const [message, setMessage] = useState('Запусти ракетку и успей забрать звёзды до взлёта');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);

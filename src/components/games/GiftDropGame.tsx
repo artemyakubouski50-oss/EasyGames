@@ -16,7 +16,7 @@ interface GiftDropGameProps {
   onClose: () => void;
 }
 
-const DROP_COST = 75;
+const DROP_COST = 95;
 
 function pickGift(): GiftPrize {
   const total = GIFT_POOL.reduce((s, p) => s + p.weight, 0);

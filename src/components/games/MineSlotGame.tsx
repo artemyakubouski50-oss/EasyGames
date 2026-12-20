@@ -86,7 +86,7 @@ export const MineSlotGame: React.FC<MineSlotGameProps> = ({
   return (
     <GameModalShell
       title="MineSlot"
-      subtitle="Зимний слот 3×1 с выплатой до ×12"
+      subtitle="Зимний слот 3×1 с выплатой до ×7"
       stars={stars}
       soundEnabled={soundEnabled}
       onToggleSound={onToggleSound}
@@ -109,9 +109,9 @@ export const MineSlotGame: React.FC<MineSlotGameProps> = ({
         <p className="text-center text-xs font-semibold text-[#3C5C84]">{status}</p>
 
         <div className="grid grid-cols-3 gap-2 text-center text-[11px] font-bold text-[#3C5C84]">
-          <div className="rounded-xl border border-[#D8E7FC] bg-white p-2">💎💎💎 ×12</div>
-          <div className="rounded-xl border border-[#D8E7FC] bg-white p-2">⭐⭐⭐ ×8</div>
-          <div className="rounded-xl border border-[#D8E7FC] bg-white p-2">Пара ×1.5–2</div>
+          <div className="rounded-xl border border-[#D8E7FC] bg-white p-2">💎💎💎 ×7</div>
+          <div className="rounded-xl border border-[#D8E7FC] bg-white p-2">⭐⭐⭐ ×5</div>
+          <div className="rounded-xl border border-[#D8E7FC] bg-white p-2">Пара ×1.05–1.2</div>
         </div>
 
         <div className="flex flex-col gap-3 rounded-2xl border border-[#D4E3FA] bg-white p-4">

@@ -80,7 +80,7 @@ async function startServer() {
         text:
           '❄️ EasyGames — новогодние подарки за игру!\n\n' +
           'Каждые 24 часа — бесплатный кейс.\n' +
-          'Внутри: ракетка, апгрейдер, мины, плинко, MineSlot, гифтопад, Pepe Jump, самолётик и дорога подарков.',
+          'Внутри: ракетка, апгрейдер, мины, плинко, MineSlot, гифтопад, башня и дорога подарков.',
         reply_markup: { inline_keyboard: inlineKeyboard },
       });
     } catch {

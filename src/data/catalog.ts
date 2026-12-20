@@ -31,7 +31,7 @@ export const TOP_GAMES: GameCatalogItem[] = [
   {
     id: 'plinko',
     title: 'Плинко',
-    subtitle: 'До ×5.5 за бросок',
+    subtitle: 'До ×3.5 за бросок',
     section: 'top',
     image: '/src/assets/images/card_plinko_1797788398400.jpg',
     accentFrom: '#1270CC',
@@ -39,7 +39,7 @@ export const TOP_GAMES: GameCatalogItem[] = [
   },
 ];
 
-// Strictly excludes UFC, PvP with players, and Pickaxe (Кирка)
+// Strictly excludes UFC, PvP with players, Pickaxe (Кирка), Plane (Самолётик), and Pepe Jump
 export const FAST_GAMES: GameCatalogItem[] = [
   {
     id: 'giveaways',
@@ -63,7 +63,7 @@ export const FAST_GAMES: GameCatalogItem[] = [
   {
     id: 'mineslot',
     title: 'MineSlot',
-    subtitle: 'Слот 3×3 до ×12',
+    subtitle: 'Слот 3×1 до ×7',
     section: 'fast',
     accentFrom: '#0EA5E9',
     accentTo: '#1E40AF',
@@ -78,44 +78,37 @@ export const FAST_GAMES: GameCatalogItem[] = [
     accentTo: '#0B254A',
   },
   {
-    id: 'pepejump',
-    title: 'Pepe Jump',
-    subtitle: 'Прыгай за звёздами',
+    id: 'tower',
+    title: 'Башня',
+    subtitle: 'Подъём до ×2.18',
     section: 'fast',
-    accentFrom: '#0284C7',
-    accentTo: '#082F49',
-  },
-  {
-    id: 'plane',
-    title: 'Самолётик',
-    subtitle: 'Полёт до ×6+',
-    section: 'fast',
-    badge: '×6',
-    accentFrom: '#2563EB',
-    accentTo: '#1E3A8A',
+    badge: '×2.18',
+    accentFrom: '#0369A1',
+    accentTo: '#0F2E61',
   },
   {
     id: 'giftroad',
     title: 'Дорога подарков',
-    subtitle: 'Выбирай верный лёд',
+    subtitle: 'Перейди трассу до ×8.4',
     section: 'fast',
-    badge: '×2.5',
-    accentFrom: '#0369A1',
-    accentTo: '#0F2E61',
+    badge: 'ХИТ',
+    accentFrom: '#1D6FE2',
+    accentTo: '#082047',
   },
 ];
 
 export const ALL_GAMES: GameCatalogItem[] = [...TOP_GAMES, ...FAST_GAMES];
 
+// Tighter drop rates favoring common gifts
 export const GIFT_POOL: GiftPrize[] = [
-  { id: 'snow-1', name: 'Снежинка', rarity: 'common', starsValue: 25, icon: 'snowflake', weight: 40 },
-  { id: 'bell-1', name: 'Зимний колокольчик', rarity: 'common', starsValue: 40, icon: 'bell', weight: 32 },
-  { id: 'skate-1', name: 'Коньки 2027', rarity: 'common', starsValue: 65, icon: 'skate', weight: 22 },
-  { id: 'tree-1', name: 'Голубая ёлочка', rarity: 'rare', starsValue: 110, icon: 'tree', weight: 16 },
-  { id: 'gift-1', name: 'Сапфировый подарок', rarity: 'rare', starsValue: 180, icon: 'gift', weight: 11 },
-  { id: 'star-1', name: 'Северная звезда', rarity: 'epic', starsValue: 320, icon: 'star', weight: 6 },
-  { id: 'diamond-1', name: 'Ледяной бриллиант', rarity: 'epic', starsValue: 550, icon: 'diamond', weight: 3 },
-  { id: 'crown-1', name: 'Корона Нового года', rarity: 'legendary', starsValue: 1200, icon: 'crown', weight: 1.5 },
+  { id: 'snow-1', name: 'Снежинка', rarity: 'common', starsValue: 20, icon: 'snowflake', weight: 58 },
+  { id: 'bell-1', name: 'Зимний колокольчик', rarity: 'common', starsValue: 30, icon: 'bell', weight: 40 },
+  { id: 'skate-1', name: 'Коньки 2027', rarity: 'common', starsValue: 45, icon: 'skate', weight: 24 },
+  { id: 'tree-1', name: 'Голубая ёлочка', rarity: 'rare', starsValue: 75, icon: 'tree', weight: 10 },
+  { id: 'gift-1', name: 'Сапфировый подарок', rarity: 'rare', starsValue: 130, icon: 'gift', weight: 5 },
+  { id: 'star-1', name: 'Северная звезда', rarity: 'epic', starsValue: 240, icon: 'star', weight: 2 },
+  { id: 'diamond-1', name: 'Ледяной бриллиант', rarity: 'epic', starsValue: 420, icon: 'diamond', weight: 0.8 },
+  { id: 'crown-1', name: 'Корона Нового года', rarity: 'legendary', starsValue: 900, icon: 'crown', weight: 0.25 },
 ];
 
 export const CASES_CATALOG: CaseConfig[] = [
@@ -128,57 +121,57 @@ export const CASES_CATALOG: CaseConfig[] = [
     accentFrom: '#1D6FE2',
     accentTo: '#38BDF8',
     prizes: [
-      { id: 'd-snow', name: 'Снежинка удачи', rarity: 'common', starsValue: 35, icon: 'snowflake', weight: 42 },
-      { id: 'd-bell', name: 'Серебряный бубенец', rarity: 'common', starsValue: 60, icon: 'bell', weight: 28 },
-      { id: 'd-tree', name: 'Морозная ель', rarity: 'rare', starsValue: 120, icon: 'tree', weight: 16 },
-      { id: 'd-gift', name: 'Новогодний бокс', rarity: 'rare', starsValue: 200, icon: 'gift', weight: 9 },
-      { id: 'd-star', name: 'Синяя звезда', rarity: 'epic', starsValue: 360, icon: 'star', weight: 4 },
-      { id: 'd-crown', name: 'Зимняя корона', rarity: 'legendary', starsValue: 900, icon: 'crown', weight: 1 },
+      { id: 'd-snow', name: 'Снежинка удачи', rarity: 'common', starsValue: 20, icon: 'snowflake', weight: 62 },
+      { id: 'd-bell', name: 'Серебряный бубенец', rarity: 'common', starsValue: 35, icon: 'bell', weight: 26 },
+      { id: 'd-tree', name: 'Морозная ель', rarity: 'rare', starsValue: 70, icon: 'tree', weight: 8 },
+      { id: 'd-gift', name: 'Новогодний бокс', rarity: 'rare', starsValue: 120, icon: 'gift', weight: 3 },
+      { id: 'd-star', name: 'Синяя звезда', rarity: 'epic', starsValue: 240, icon: 'star', weight: 0.8 },
+      { id: 'd-crown', name: 'Зимняя корона', rarity: 'legendary', starsValue: 650, icon: 'crown', weight: 0.2 },
     ],
   },
   {
     id: 'frost-box',
     name: 'Снежный кейс',
-    subtitle: 'Частые звёзды и подарки',
-    price: 100,
+    subtitle: 'Звёзды и зимние подарки',
+    price: 120,
     accentFrom: '#0EA5E9',
     accentTo: '#1E40AF',
     prizes: [
-      { id: 'f-bell', name: 'Серебряный бубенец', rarity: 'common', starsValue: 65, icon: 'bell', weight: 34 },
-      { id: 'f-skate', name: 'Серебряные коньки', rarity: 'common', starsValue: 95, icon: 'skate', weight: 26 },
-      { id: 'f-tree', name: 'Морозная ель', rarity: 'rare', starsValue: 165, icon: 'tree', weight: 20 },
-      { id: 'f-gift', name: 'Ледяной подарок', rarity: 'rare', starsValue: 240, icon: 'gift', weight: 12 },
-      { id: 'f-diamond', name: 'Аква-бриллиант', rarity: 'epic', starsValue: 480, icon: 'diamond', weight: 6 },
-      { id: 'f-crown', name: 'Корона севера', rarity: 'legendary', starsValue: 1100, icon: 'crown', weight: 2 },
+      { id: 'f-bell', name: 'Серебряный бубенец', rarity: 'common', starsValue: 40, icon: 'bell', weight: 52 },
+      { id: 'f-skate', name: 'Серебряные коньки', rarity: 'common', starsValue: 65, icon: 'skate', weight: 30 },
+      { id: 'f-tree', name: 'Морозная ель', rarity: 'rare', starsValue: 110, icon: 'tree', weight: 12 },
+      { id: 'f-gift', name: 'Ледяной подарок', rarity: 'rare', starsValue: 165, icon: 'gift', weight: 4 },
+      { id: 'f-diamond', name: 'Аква-бриллиант', rarity: 'epic', starsValue: 360, icon: 'diamond', weight: 1.5 },
+      { id: 'f-crown', name: 'Корона севера', rarity: 'legendary', starsValue: 850, icon: 'crown', weight: 0.5 },
     ],
   },
   {
     id: 'sapphire-gift',
     name: 'Сапфировый кейс',
-    subtitle: 'Только редкие призы и звёзды',
-    price: 250,
+    subtitle: 'Редкие подарки и звёзды',
+    price: 280,
     accentFrom: '#1D4ED8',
     accentTo: '#0B2545',
     prizes: [
-      { id: 's-tree', name: 'Хрустальная ель', rarity: 'rare', starsValue: 180, icon: 'tree', weight: 32 },
-      { id: 's-gift', name: 'Сапфировый бокс', rarity: 'rare', starsValue: 280, icon: 'gift', weight: 30 },
-      { id: 's-star', name: 'Полярная звезда', rarity: 'epic', starsValue: 450, icon: 'star', weight: 20 },
-      { id: 's-diamond', name: 'Кристалл 2027', rarity: 'epic', starsValue: 720, icon: 'diamond', weight: 12 },
-      { id: 's-crown', name: 'Корона императора', rarity: 'legendary', starsValue: 1600, icon: 'crown', weight: 6 },
+      { id: 's-tree', name: 'Хрустальная ель', rarity: 'rare', starsValue: 110, icon: 'tree', weight: 50 },
+      { id: 's-gift', name: 'Сапфировый бокс', rarity: 'rare', starsValue: 190, icon: 'gift', weight: 32 },
+      { id: 's-star', name: 'Полярная звезда', rarity: 'epic', starsValue: 340, icon: 'star', weight: 12 },
+      { id: 's-diamond', name: 'Кристалл 2027', rarity: 'epic', starsValue: 560, icon: 'diamond', weight: 4.5 },
+      { id: 's-crown', name: 'Корона императора', rarity: 'legendary', starsValue: 1250, icon: 'crown', weight: 1.5 },
     ],
   },
   {
     id: 'royal-2027',
     name: 'Королевский 2027',
-    subtitle: 'Максимальный шанс на легенду',
-    price: 500,
+    subtitle: 'Коллекция элитных подарков',
+    price: 550,
     accentFrom: '#0B2E6B',
     accentTo: '#2563EB',
     prizes: [
-      { id: 'r-gift', name: 'Царский подарок', rarity: 'rare', starsValue: 350, icon: 'gift', weight: 30 },
-      { id: 'r-star', name: 'Звезда полуночи', rarity: 'epic', starsValue: 620, icon: 'star', weight: 28 },
-      { id: 'r-diamond', name: 'Сияющий бриллиант', rarity: 'epic', starsValue: 980, icon: 'diamond', weight: 24 },
-      { id: 'r-crown', name: 'Новогодняя корона', rarity: 'legendary', starsValue: 2400, icon: 'crown', weight: 18 },
+      { id: 'r-gift', name: 'Царский подарок', rarity: 'rare', starsValue: 220, icon: 'gift', weight: 54 },
+      { id: 'r-star', name: 'Звезда полуночи', rarity: 'epic', starsValue: 410, icon: 'star', weight: 28 },
+      { id: 'r-diamond', name: 'Сияющий бриллиант', rarity: 'epic', starsValue: 740, icon: 'diamond', weight: 13 },
+      { id: 'r-crown', name: 'Новогодняя корона', rarity: 'legendary', starsValue: 1900, icon: 'crown', weight: 5 },
     ],
   },
 ];
@@ -201,7 +194,7 @@ export const INITIAL_TASKS: TaskItem[] = [
   {
     id: 'task-play-game',
     title: 'Сыграй в любую мини-игру',
-    description: 'Запусти Ракетку, Мины, Плинко или Pepe Jump',
+    description: 'Запусти Ракетку, Мины, Башню или Дорогу подарков',
     rewardStars: 100,
     actionType: 'play',
   },
@@ -211,7 +204,7 @@ export const INITIAL_TASKS: TaskItem[] = [
     description: 'Новости розыгрышей и зимних промокодов',
     rewardStars: 120,
     actionType: 'link',
-    targetUrl: 'https://t.me/telegram',
+    targetUrl: 'https://t.me/NewsEasyGames',
   },
 ];
 

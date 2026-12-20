@@ -11,10 +11,9 @@ import { GiftRoadGame } from './components/games/GiftRoadGame';
 import { GiveawaysModal } from './components/games/GiveawaysModal';
 import { MineSlotGame } from './components/games/MineSlotGame';
 import { MinesGame } from './components/games/MinesGame';
-import { PepeJumpGame } from './components/games/PepeJumpGame';
-import { PlaneGame } from './components/games/PlaneGame';
 import { PlinkoGame } from './components/games/PlinkoGame';
 import { RocketGame } from './components/games/RocketGame';
+import { TowerGame } from './components/games/TowerGame';
 import { UpgraderGame } from './components/games/UpgraderGame';
 import { CasesTab } from './components/tabs/CasesTab';
 import { LeadersTab } from './components/tabs/LeadersTab';
@@ -403,14 +402,9 @@ export default function App() {
                 </h2>
               </div>
 
-              <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 sm:gap-4">
+              <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
                 {FAST_GAMES.map((item) => (
-                  <GameTileCard
-                    key={item.id}
-                    item={item}
-                    onSelect={openGame}
-                    wide={item.id === 'giftroad'}
-                  />
+                  <GameTileCard key={item.id} item={item} onSelect={openGame} />
                 ))}
               </div>
             </section>
@@ -519,17 +513,8 @@ export default function App() {
           onClose={() => setActiveGame(null)}
         />
       )}
-      {activeGame === 'pepejump' && (
-        <PepeJumpGame
-          stars={player.stars}
-          soundEnabled={player.soundEnabled}
-          onToggleSound={handleToggleSound}
-          onApplyResult={handleApplyResult}
-          onClose={() => setActiveGame(null)}
-        />
-      )}
-      {activeGame === 'plane' && (
-        <PlaneGame
+      {activeGame === 'tower' && (
+        <TowerGame
           stars={player.stars}
           soundEnabled={player.soundEnabled}
           onToggleSound={handleToggleSound}

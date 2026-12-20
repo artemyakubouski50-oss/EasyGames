@@ -32,7 +32,7 @@ export const PlinkoGame: React.FC<PlinkoGameProps> = ({
   onClose,
 }) => {
   const [bet, setBet] = useState(50);
-  const [lastResult, setLastResult] = useState('Брось шарик — поймай крайний слот ×5.5');
+  const [lastResult, setLastResult] = useState('Брось шарик — поймай крайний слот ×3.5');
   const [activeSlot, setActiveSlot] = useState<number | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const ballsRef = useRef<ActiveBall[]>([]);
@@ -234,7 +234,7 @@ export const PlinkoGame: React.FC<PlinkoGameProps> = ({
   return (
     <GameModalShell
       title="Плинко"
-      subtitle="Бросай снежные шарики в слоты до ×5.5"
+      subtitle="Бросай снежные шарики в слоты до ×3.5"
       stars={stars}
       soundEnabled={soundEnabled}
       onToggleSound={onToggleSound}

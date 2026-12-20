@@ -28,6 +28,7 @@ export function formatMultiplier(value: number): string {
   return `${value.toFixed(2)}×`;
 }
 
+// Lowered odds & tighter RTP across all games
 export function calculateMinesMultiplier(
   totalCells: number,
   minesCount: number,
@@ -42,8 +43,8 @@ export function calculateMinesMultiplier(
   for (let i = 0; i < revealedSafe; i++) {
     probability *= (safeTotal - i) / (totalCells - i);
   }
-  const raw = 0.96 / probability;
-  return Math.max(1.05, Math.round(raw * 100) / 100);
+  const raw = 0.82 / probability;
+  return Math.max(1.03, Math.round(raw * 100) / 100);
 }
 
 export function generateMinesBoard(totalCells: number, minesCount: number, rng: () => number = Math.random): number[] {
@@ -58,15 +59,15 @@ export function generateMinesBoard(totalCells: number, minesCount: number, rng: 
 
 export function calculateUpgraderChance(targetMultiplier: number): number {
   const clamped = Math.max(1.2, Math.min(10, targetMultiplier));
-  const chance = (0.94 / clamped) * 100;
-  return Math.max(8, Math.min(78, Math.round(chance * 10) / 10));
+  const chance = (0.76 / clamped) * 100;
+  return Math.max(5, Math.min(62, Math.round(chance * 10) / 10));
 }
 
 export function resolveUpgraderRoll(chancePercent: number, rollPercent: number): boolean {
   return rollPercent >= 0 && rollPercent < chancePercent;
 }
 
-export const PLINKO_SLOTS = [5.5, 2.6, 1.5, 0.8, 0.4, 0.8, 1.5, 2.6, 5.5] as const;
+export const PLINKO_SLOTS = [3.5, 1.8, 1.1, 0.5, 0.25, 0.5, 1.1, 1.8, 3.5] as const;
 
 export function computePlinkoPayout(bet: number, slotIndex: number): { multiplier: number; payout: number } {
   const safeIndex = Math.max(0, Math.min(PLINKO_SLOTS.length - 1, slotIndex));
@@ -85,12 +86,12 @@ export function computeSlotPayout(bet: number, row: [SlotSymbol, SlotSymbol, Slo
   const [a, b, c] = row;
   if (a === b && b === c) {
     const table: Record<SlotSymbol, number> = {
-      diamond: 12,
-      star: 8,
-      gift: 6,
-      bell: 4.5,
-      tree: 3.5,
-      snowflake: 3,
+      diamond: 7,
+      star: 5,
+      gift: 3.5,
+      bell: 2.5,
+      tree: 2,
+      snowflake: 1.8,
     };
     const multiplier = table[a];
     return {
@@ -101,7 +102,7 @@ export function computeSlotPayout(bet: number, row: [SlotSymbol, SlotSymbol, Slo
   }
   if (a === b || b === c || a === c) {
     const matched = a === b ? a : b === c ? b : a;
-    const multiplier = matched === 'diamond' || matched === 'star' ? 2 : 1.5;
+    const multiplier = matched === 'diamond' || matched === 'star' ? 1.2 : 1.05;
     return {
       multiplier,
       payout: Math.round(bet * multiplier),
@@ -111,16 +112,51 @@ export function computeSlotPayout(bet: number, row: [SlotSymbol, SlotSymbol, Slo
   return { multiplier: 0, payout: 0, label: 'Попробуйте ещё раз' };
 }
 
-export function calculateGiftRoadMultiplier(stepsCleared: number): number {
+// Lowered multipliers for Башня (formerly the 3-lane vertical bridge game)
+export const TOWER_MULTIPLIERS = [1.14, 1.32, 1.54, 1.82, 2.18] as const;
+
+export function calculateTowerMultiplier(stepsCleared: number): number {
   if (stepsCleared <= 0) return 1;
-  // Each safe step among 3 lanes (2 safe, 1 icy crack) has ~1.44x fair step multiplier
-  return Math.round(Math.pow(1.44, stepsCleared) * 100) / 100;
+  const idx = Math.min(TOWER_MULTIPLIERS.length - 1, stepsCleared - 1);
+  return TOWER_MULTIPLIERS[idx];
+}
+
+// Backwards-compatible alias kept clean for any reference
+export const calculateGiftRoadMultiplier = calculateTowerMultiplier;
+
+// Chicken Road-style horizontal game: Дорога подарков
+export type RoadDifficulty = 'easy' | 'medium' | 'hard';
+
+export const GIFT_ROAD_LANES: Record<RoadDifficulty, readonly number[]> = {
+  easy: [1.08, 1.19, 1.32, 1.48, 1.66, 1.88, 2.15],
+  medium: [1.15, 1.35, 1.60, 1.92, 2.34, 2.88, 3.60],
+  hard: [1.28, 1.68, 2.25, 3.05, 4.20, 5.90, 8.40],
+};
+
+export function getRoadStepSafeProbability(difficulty: RoadDifficulty, stepIndex: number): number {
+  const baseSafe: Record<RoadDifficulty, number> = {
+    easy: 0.72,
+    medium: 0.58,
+    hard: 0.44,
+  };
+  const decay = Math.max(0, stepIndex) * 0.035;
+  return Math.max(0.22, Math.round((baseSafe[difficulty] - decay) * 100) / 100);
+}
+
+export function getRoadMultiplier(difficulty: RoadDifficulty, stepsCleared: number): number {
+  if (stepsCleared <= 0) return 1;
+  const table = GIFT_ROAD_LANES[difficulty];
+  return table[Math.min(table.length - 1, stepsCleared - 1)];
 }
 
 export function rollCrashPoint(rng: () => number = Math.random): number {
   const u = Math.max(0.001, Math.min(0.999, rng()));
-  const raw = 0.96 / (1 - u);
-  return Math.max(1.05, Math.min(25, Math.round(raw * 100) / 100));
+  // Tighter curve with lower high-multiplier frequency
+  if (u < 0.22) {
+    return Math.round((1.02 + (u / 0.22) * 0.24) * 100) / 100;
+  }
+  const raw = 0.76 / (1 - u);
+  return Math.max(1.03, Math.min(12, Math.round(raw * 100) / 100));
 }
 
 export function rollCasePrize(caseConfig: CaseConfig, rng: () => number = Math.random): GiftPrize {

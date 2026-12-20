@@ -88,56 +88,64 @@ export function SecondaryCardArt({ id }: { id: GameId }) {
         </div>
       );
 
-    case 'pepejump':
+    case 'tower':
       return (
-        <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-gradient-to-b from-[#073B75] via-[#0E5AA7] to-[#38BDF8] pb-8 sm:pb-10">
-          <div className="absolute bottom-11 left-4 right-4 h-2 rounded-full bg-white/90 shadow-[0_6px_14px_rgba(3,44,96,0.45)] sm:bottom-16 sm:h-3" />
-          <svg viewBox="0 0 120 120" className="relative h-16 w-16 drop-shadow-[0_12px_16px_rgba(5,32,74,0.45)] sm:h-28 sm:w-28">
-            <path d="M40 42 C48 16, 78 14, 88 30 L76 44 Z" fill="#1D6FE2" stroke="#FFFFFF" strokeWidth="2.5" />
-            <circle cx="88" cy="30" r="6" fill="#FFFFFF" />
-            <rect x="36" y="38" width="44" height="9" rx="4.5" fill="#FFFFFF" />
-            <ellipse cx="58" cy="68" rx="24" ry="18" fill="#52C478" stroke="#FFFFFF" strokeWidth="2.5" />
-            <circle cx="48" cy="52" r="8" fill="#FFFFFF" />
-            <circle cx="68" cy="52" r="8" fill="#FFFFFF" />
-            <circle cx="49" cy="52" r="4" fill="#0B2342" />
-            <circle cx="69" cy="52" r="4" fill="#0B2342" />
-            <path d="M46 71 Q58 78 70 71" fill="none" stroke="#14532D" strokeWidth="3" strokeLinecap="round" />
-            <ellipse cx="44" cy="84" rx="7" ry="4" fill="#3FA764" />
-            <ellipse cx="72" cy="84" rx="7" ry="4" fill="#3FA764" />
-          </svg>
-        </div>
-      );
-
-    case 'plane':
-      return (
-        <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-gradient-to-br from-[#2563EB] via-[#1D4ED8] to-[#0C2661] pb-6 sm:pb-10">
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_72%_25%,rgba(125,211,252,0.5),transparent_55%)]" />
-          <svg viewBox="0 0 120 120" className="relative h-16 w-16 drop-shadow-[0_12px_20px_rgba(0,0,0,0.3)] sm:h-28 sm:w-28">
-            <path d="M18 82 Q52 68 88 30" fill="none" stroke="#E0F2FE" strokeWidth="3" strokeDasharray="6 6" opacity="0.8" />
-            <g transform="rotate(-30 62 56)">
-              <path d="M26 56 L98 52 C104 52 104 60 98 60 L26 60 Z" fill="#FFFFFF" />
-              <path d="M52 54 L66 26 L76 26 L68 54 Z" fill="#DBEAFE" />
-              <path d="M52 58 L64 84 L74 84 L66 58 Z" fill="#93C5FD" />
-              <path d="M26 56 L36 40 L44 40 L38 56 Z" fill="#38BDF8" />
-              <circle cx="84" cy="56" r="3" fill="#1D6FE2" />
-            </g>
-          </svg>
+        <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-gradient-to-b from-[#0C4A6E] via-[#0284C7] to-[#1E3A8A] pt-5 pb-8 sm:pt-0 sm:pb-10">
+          <div className="relative flex flex-col items-center gap-1 sm:gap-2">
+            <div className="flex gap-1 sm:gap-2">
+              <div className="flex h-5 w-5 items-center justify-center rounded-md border border-amber-200 bg-amber-300 text-[#0B2342] shadow-md sm:h-9 sm:w-9 sm:rounded-lg">
+                <Star className="h-3 w-3 fill-current sm:h-5 sm:w-5" />
+              </div>
+              <div className="flex h-5 w-5 items-center justify-center rounded-md border border-white/40 bg-white/25 text-white sm:h-9 sm:w-9 sm:rounded-lg">
+                <Snowflake className="h-3 w-3 sm:h-5 sm:w-5" />
+              </div>
+              <div className="flex h-5 w-5 items-center justify-center rounded-md border border-white/50 bg-white/85 text-[#1D6FE2] sm:h-9 sm:w-9 sm:rounded-lg">
+                <Gift className="h-3 w-3 sm:h-5 sm:w-5" />
+              </div>
+            </div>
+            <div className="flex gap-1 sm:gap-2">
+              <div className="h-5 w-5 rounded-md border border-sky-200/70 bg-sky-100/75 sm:h-9 sm:w-9 sm:rounded-lg" />
+              <div className="flex h-5 w-5 items-center justify-center rounded-md border border-white bg-white text-[#1D6FE2] shadow-lg sm:h-9 sm:w-9 sm:rounded-lg">
+                <Gift className="h-3 w-3 sm:h-5 sm:w-5" />
+              </div>
+              <div className="h-5 w-5 rounded-md border border-sky-200/70 bg-sky-100/75 sm:h-9 sm:w-9 sm:rounded-lg" />
+            </div>
+            <div className="flex gap-1 sm:gap-2">
+              <div className="h-5 w-5 rounded-md border border-white/30 bg-white/20 sm:h-9 sm:w-9 sm:rounded-lg" />
+              <div className="h-5 w-5 rounded-md border border-white/30 bg-white/20 sm:h-9 sm:w-9 sm:rounded-lg" />
+              <div className="h-5 w-5 rounded-md border border-white/60 bg-white/85 sm:h-9 sm:w-9 sm:rounded-lg" />
+            </div>
+          </div>
         </div>
       );
 
     case 'giftroad':
       return (
-        <div className="relative flex h-full w-full items-center justify-end overflow-hidden bg-gradient-to-r from-[#0C4A6E] via-[#0284C7] to-[#1E3A8A] pr-6 sm:pr-12">
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_80%_45%,rgba(125,211,252,0.45),transparent_55%)]" />
-          <div className="relative flex items-center gap-2.5 sm:gap-3.5">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/60 bg-white/95 text-[#1D6FE2] shadow-lg sm:h-16 sm:w-16 sm:rounded-2xl">
-              <Gift className="h-5 w-5 sm:h-8 sm:w-8" />
-            </div>
-            <div className="flex h-12 w-12 -translate-y-2 items-center justify-center rounded-xl border-2 border-amber-200 bg-gradient-to-b from-amber-300 to-amber-500 text-[#0B2342] shadow-lg sm:h-18 sm:w-18 sm:rounded-2xl">
-              <Star className="h-6 w-6 fill-current sm:h-9 sm:w-9" />
-            </div>
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/50 bg-sky-100/85 text-[#0284C7] shadow-lg sm:h-16 sm:w-16 sm:rounded-2xl">
-              <Snowflake className="h-5 w-5 sm:h-8 sm:w-8" />
+        <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-gradient-to-b from-[#0E2F63] via-[#1B53A8] to-[#081F44] pt-4 pb-10 sm:pt-0 sm:pb-10">
+          {/* Dashed snowy road lanes */}
+          <div className="absolute inset-x-0 top-[26%] bottom-[32%] flex justify-evenly border-y-2 border-white/35 bg-[#112647]/70 sm:top-[24%] sm:bottom-[26%]">
+            <span className="h-full w-0.5 border-l-2 border-dashed border-sky-200/50" />
+            <span className="h-full w-0.5 border-l-2 border-dashed border-sky-200/50" />
+          </div>
+
+          <div className="relative z-10 flex items-center gap-1.5 sm:gap-3">
+            {/* Festive Chicken/Snowman runner */}
+            <svg viewBox="0 0 64 64" className="h-10 w-10 drop-shadow-[0_6px_12px_rgba(0,0,0,0.45)] sm:h-16 sm:w-16">
+              <circle cx="32" cy="36" r="18" fill="#FFFFFF" stroke="#BAE6FD" strokeWidth="2.5" />
+              <path d="M22 21 L42 21 L35 7 L25 14 Z" fill="#1D6FE2" stroke="#FFFFFF" strokeWidth="2" />
+              <circle cx="35" cy="7" r="3.5" fill="#FFFFFF" />
+              <circle cx="27" cy="33" r="2.8" fill="#0B2342" />
+              <circle cx="37" cy="33" r="2.8" fill="#0B2342" />
+              <polygon points="32,37 39,41 32,45" fill="#F59E0B" />
+              <rect x="20" y="42" width="24" height="5" rx="2.5" fill="#1D6FE2" />
+            </svg>
+            <div className="flex flex-col items-center gap-0.5 sm:gap-1">
+              <span className="rounded-full bg-[#F59E0B] px-1.5 py-0.5 text-[8px] font-extrabold text-[#0B2342] shadow-md sm:text-[11px]">
+                ×3.6
+              </span>
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-amber-200 bg-gradient-to-b from-amber-300 to-amber-500 text-[#0B2342] shadow-lg sm:h-10 sm:w-10 sm:rounded-xl">
+                <Gift className="h-3.5 w-3.5 sm:h-5 sm:w-5" />
+              </div>
             </div>
           </div>
         </div>

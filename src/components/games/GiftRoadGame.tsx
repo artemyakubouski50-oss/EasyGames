@@ -1,6 +1,13 @@
 import React, { useState } from 'react';
-import { Gift, Snowflake, Star } from 'lucide-react';
-import { calculateGiftRoadMultiplier, formatMultiplier, formatStars } from '../../game/rules';
+import { ArrowRight, Gift, ShieldAlert, Star } from 'lucide-react';
+import {
+  GIFT_ROAD_LANES,
+  formatMultiplier,
+  formatStars,
+  getRoadMultiplier,
+  getRoadStepSafeProbability,
+  type RoadDifficulty,
+} from '../../game/rules';
 import { playClickSound, playLoseSound, playWinSound } from '../../utils/audio';
 import { triggerHaptic } from '../../utils/storage';
 import { GameModalShell } from '../GameModalShell';
@@ -13,8 +20,12 @@ interface GiftRoadGameProps {
   onClose: () => void;
 }
 
-const ROWS = 5;
-const BET_OPTIONS = [10, 25, 50, 100];
+const BET_OPTIONS = [10, 25, 50, 100, 250];
+const DIFFICULTIES: { id: RoadDifficulty; label: string }[] = [
+  { id: 'easy', label: 'Лёгкий' },
+  { id: 'medium', label: 'Средний' },
+  { id: 'hard', label: 'Сложный' },
+];
 
 export const GiftRoadGame: React.FC<GiftRoadGameProps> = ({
   stars,
@@ -24,65 +35,71 @@ export const GiftRoadGame: React.FC<GiftRoadGameProps> = ({
   onClose,
 }) => {
   const [bet, setBet] = useState(50);
-  const [phase, setPhase] = useState<'idle' | 'playing' | 'won' | 'lost'>('idle');
-  const [currentRow, setCurrentRow] = useState(0);
-  const [badLanes, setBadLanes] = useState<number[]>([]);
-  const [chosenLanes, setChosenLanes] = useState<number[]>([]);
-  const [message, setMessage] = useState('Выбирай крепкую льдину на каждом шаге');
+  const [difficulty, setDifficulty] = useState<RoadDifficulty>('medium');
+  const [phase, setPhase] = useState<'idle' | 'playing' | 'stepping' | 'won' | 'lost'>('idle');
+  const [step, setStep] = useState(0); // 0 = start curb, 1..7 = road lanes
+  const [hitLane, setHitLane] = useState<number | null>(null);
+  const [message, setMessage] = useState('Переведи снеговика через трассу к подарку');
 
-  const multiplier = calculateGiftRoadMultiplier(currentRow);
+  const lanes = GIFT_ROAD_LANES[difficulty];
+  const currentMult = getRoadMultiplier(difficulty, step);
+  const currentWin = Math.round(bet * currentMult);
 
-  const start = () => {
+  const startRun = () => {
     if (stars < bet) return;
-    const cracks = Array.from({ length: ROWS }, () => Math.floor(Math.random() * 3));
-    setBadLanes(cracks);
-    setChosenLanes([]);
-    setCurrentRow(0);
+    setStep(0);
+    setHitLane(null);
     setPhase('playing');
-    setMessage('Шаг 1 из 5 — выбери дорожку с подарком');
-    onApplyResult('Дорога подарков', -bet, `Ставка ${bet} ★`);
+    setMessage('Нажми «Шаг вперёд», чтобы перейти на первую полосу');
+    onApplyResult('Дорога подарков', -bet, `Ставка ${bet} ★ (${DIFFICULTIES.find((d) => d.id === difficulty)?.label})`);
     playClickSound(soundEnabled);
     triggerHaptic('light');
   };
 
-  const pickLane = (rowIdx: number, laneIdx: number) => {
-    if (phase !== 'playing' || rowIdx !== currentRow) return;
-    const isCrack = badLanes[rowIdx] === laneIdx;
-    const nextChosen = [...chosenLanes, laneIdx];
-    setChosenLanes(nextChosen);
+  const stepForward = () => {
+    if (phase !== 'playing') return;
+    const nextStep = step + 1;
+    setPhase('stepping');
+    playClickSound(soundEnabled);
 
-    if (isCrack) {
-      setPhase('lost');
-      setMessage('Лёд треснул! Попробуй новый маршрут.');
-      playLoseSound(soundEnabled);
-      triggerHaptic('error');
-      return;
-    }
+    window.setTimeout(() => {
+      const safeProb = getRoadStepSafeProbability(difficulty, step);
+      const survived = Math.random() < safeProb;
 
-    const nextRow = currentRow + 1;
-    setCurrentRow(nextRow);
-    const nextMult = calculateGiftRoadMultiplier(nextRow);
+      if (!survived) {
+        setHitLane(nextStep);
+        setStep(nextStep);
+        setPhase('lost');
+        setMessage('Снегоход перекрыл полосу! Раунд завершён.');
+        playLoseSound(soundEnabled);
+        triggerHaptic('error');
+        return;
+      }
 
-    if (nextRow >= ROWS) {
-      const payout = Math.round(bet * nextMult);
-      setPhase('won');
-      setMessage(`Весь путь пройден! +${formatStars(payout)} ★ (${formatMultiplier(nextMult)})`);
-      onApplyResult('Дорога подарков', payout, `Финиш ${formatMultiplier(nextMult)}`);
-      playWinSound(soundEnabled);
-      triggerHaptic('success');
-    } else {
-      setMessage(`Отлично! Множитель ${formatMultiplier(nextMult)} — шаг ${nextRow + 1} из ${ROWS}`);
-      playClickSound(soundEnabled);
-      triggerHaptic('light');
-    }
+      setStep(nextStep);
+      const nextMult = getRoadMultiplier(difficulty, nextStep);
+
+      if (nextStep >= lanes.length) {
+        const payout = Math.round(bet * nextMult);
+        setPhase('won');
+        setMessage(`Финиш! Забрано ${formatStars(payout)} ★ (${formatMultiplier(nextMult)})`);
+        onApplyResult('Дорога подарков', payout, `Финиш ${formatMultiplier(nextMult)}`);
+        playWinSound(soundEnabled);
+        triggerHaptic('success');
+      } else {
+        setPhase('playing');
+        setMessage(`Полоса ${nextStep} пройдена! ${formatMultiplier(nextMult)} — забери или шагай дальше`);
+        triggerHaptic('light');
+      }
+    }, 280);
   };
 
   const cashOut = () => {
-    if (phase !== 'playing' || currentRow === 0) return;
-    const payout = Math.round(bet * multiplier);
+    if (phase !== 'playing' || step === 0) return;
+    const payout = Math.round(bet * currentMult);
     setPhase('won');
-    setMessage(`Забрано ${formatStars(payout)} ★ (${formatMultiplier(multiplier)})`);
-    onApplyResult('Дорога подарков', payout, `Вывод на ${formatMultiplier(multiplier)}`);
+    setMessage(`Забрано ${formatStars(payout)} ★ (${formatMultiplier(currentMult)})`);
+    onApplyResult('Дорога подарков', payout, `Вывод на ${formatMultiplier(currentMult)}`);
     playWinSound(soundEnabled);
     triggerHaptic('success');
   };
@@ -90,65 +107,146 @@ export const GiftRoadGame: React.FC<GiftRoadGameProps> = ({
   return (
     <GameModalShell
       title="Дорога подарков"
-      subtitle="5 шагов по зимнему мосту до ×6.2"
+      subtitle="Переходи снежные полосы и умножай звёзды"
       stars={stars}
       soundEnabled={soundEnabled}
       onToggleSound={onToggleSound}
       onClose={onClose}
     >
       <div className="flex flex-col gap-4">
-        <div className="flex flex-col-reverse gap-2 rounded-3xl border border-[#C6DDFB] bg-gradient-to-b from-[#0E3168] to-[#1D6FE2] p-3.5">
-          {Array.from({ length: ROWS }, (_, rowIdx) => {
-            const isCurrent = phase === 'playing' && rowIdx === currentRow;
-            const rowDone = rowIdx < chosenLanes.length;
-            const rowMult = calculateGiftRoadMultiplier(rowIdx + 1);
-
-            return (
-              <div key={rowIdx} className="flex items-center gap-2">
-                <span className="w-12 shrink-0 text-right text-xs font-extrabold text-sky-100 tabular-nums">
-                  {formatMultiplier(rowMult)}
-                </span>
-                <div className="grid flex-1 grid-cols-3 gap-2">
-                  {[0, 1, 2].map((laneIdx) => {
-                    const isPicked = rowDone && chosenLanes[rowIdx] === laneIdx;
-                    const isBad = badLanes[rowIdx] === laneIdx;
-                    const revealBad = (phase === 'lost' || phase === 'won') && isBad;
-
-                    return (
-                      <button
-                        key={laneIdx}
-                        type="button"
-                        disabled={!isCurrent}
-                        onClick={() => pickLane(rowIdx, laneIdx)}
-                        className={`flex h-12 items-center justify-center rounded-xl border font-bold transition ${
-                          isPicked && !isBad
-                            ? 'border-[#38BDF8] bg-[#E0F2FE] text-[#0284C7]'
-                            : revealBad
-                              ? 'border-[#FCA5A5] bg-[#FEE2E2] text-[#DC2626]'
-                              : isCurrent
-                                ? 'border-white bg-white/95 text-[#1D6FE2] shadow-md hover:-translate-y-0.5 active:translate-y-0'
-                                : 'border-white/25 bg-white/15 text-white/40'
-                        }`}
-                      >
-                        {isPicked && !isBad ? (
-                          <Gift className="h-5 w-5" />
-                        ) : revealBad ? (
-                          <Snowflake className="h-5 w-5" />
-                        ) : (
-                          <Gift className="h-4 w-4 opacity-70" />
-                        )}
-                      </button>
-                    );
-                  })}
+        {/* Chicken Road-style horizontal snowy track */}
+        <div className="overflow-x-auto rounded-3xl border border-[#BBD7FC] bg-[#0B2342] p-2.5 shadow-inner no-scrollbar">
+          <div className="relative flex min-w-[560px] items-stretch gap-1.5">
+            {/* Start curb */}
+            <div className="relative flex w-16 shrink-0 flex-col items-center justify-center rounded-2xl border border-[#93C5FD]/40 bg-gradient-to-b from-[#1D4E8F] to-[#123462] py-5 text-white">
+              <span className="text-[10px] font-bold uppercase tracking-wide text-sky-200">
+                Старт
+              </span>
+              {step === 0 && (
+                <div className="mt-2 animate-gentle-float">
+                  <svg viewBox="0 0 64 64" className="h-11 w-11 drop-shadow-md">
+                    <circle cx="32" cy="36" r="18" fill="#FFFFFF" stroke="#BAE6FD" strokeWidth="2.5" />
+                    <path d="M22 21 L42 21 L35 7 L25 14 Z" fill="#1D6FE2" stroke="#FFFFFF" strokeWidth="2" />
+                    <circle cx="35" cy="7" r="3.5" fill="#FFFFFF" />
+                    <circle cx="27" cy="33" r="2.8" fill="#0B2342" />
+                    <circle cx="37" cy="33" r="2.8" fill="#0B2342" />
+                    <polygon points="32,37 39,41 32,45" fill="#F59E0B" />
+                  </svg>
                 </div>
-              </div>
-            );
-          })}
+              )}
+            </div>
+
+            {/* Road lanes */}
+            {lanes.map((mult, idx) => {
+              const laneNumber = idx + 1;
+              const isCleared = step >= laneNumber && hitLane !== laneNumber;
+              const isCurrent = step === laneNumber && hitLane !== laneNumber;
+              const isHit = hitLane === laneNumber;
+              const isNext = phase === 'playing' && laneNumber === step + 1;
+
+              return (
+                <div
+                  key={laneNumber}
+                  className={`relative flex flex-1 flex-col items-center justify-between overflow-hidden rounded-2xl border px-1 py-3 transition ${
+                    isHit
+                      ? 'border-[#EF4444] bg-[#7F1D1D]/70'
+                      : isCleared
+                        ? 'border-[#38BDF8] bg-[#1D4E8F]'
+                        : isNext
+                          ? 'border-[#FDE047]/80 bg-[#1B3358]'
+                          : 'border-white/15 bg-[#122645]'
+                  }`}
+                >
+                  {/* Dashed lane dividers */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 left-1/2 w-0 -translate-x-1/2 border-l border-dashed border-sky-100/25"
+                  />
+
+                  <span
+                    className={`relative z-10 rounded-full px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums ${
+                      isHit
+                        ? 'bg-[#EF4444] text-white'
+                        : isCleared
+                          ? 'bg-[#F59E0B] text-[#0B2342]'
+                          : isNext
+                            ? 'bg-white text-[#0B2342]'
+                            : 'bg-white/15 text-sky-100'
+                    }`}
+                  >
+                    {mult.toFixed(2)}×
+                  </span>
+
+                  <div className="relative z-10 my-3 flex h-12 w-full items-center justify-center">
+                    {isHit ? (
+                      <div className="flex flex-col items-center text-rose-200">
+                        <ShieldAlert className="h-7 w-7" />
+                        <span className="mt-0.5 text-[9px] font-bold">СТОП</span>
+                      </div>
+                    ) : isCurrent ? (
+                      <div className="animate-pop-in">
+                        <svg viewBox="0 0 64 64" className="h-11 w-11 drop-shadow-md">
+                          <circle cx="32" cy="36" r="18" fill="#FFFFFF" stroke="#BAE6FD" strokeWidth="2.5" />
+                          <path d="M22 21 L42 21 L35 7 L25 14 Z" fill="#1D6FE2" stroke="#FFFFFF" strokeWidth="2" />
+                          <circle cx="35" cy="7" r="3.5" fill="#FFFFFF" />
+                          <circle cx="27" cy="33" r="2.8" fill="#0B2342" />
+                          <circle cx="37" cy="33" r="2.8" fill="#0B2342" />
+                          <polygon points="32,37 39,41 32,45" fill="#F59E0B" />
+                        </svg>
+                      </div>
+                    ) : isCleared ? (
+                      <div className="h-5 w-5 rounded-full border-2 border-[#38BDF8] bg-[#38BDF8]/30" />
+                    ) : (
+                      <div className="h-7 w-1.5 rounded-full bg-white/15" />
+                    )}
+                  </div>
+
+                  <span className="relative z-10 text-[9px] font-bold text-sky-200/80 tabular-nums">
+                    #{laneNumber}
+                  </span>
+                </div>
+              );
+            })}
+
+            {/* Finish curb */}
+            <div className="flex w-16 shrink-0 flex-col items-center justify-center rounded-2xl border border-[#FDE047]/60 bg-gradient-to-b from-[#1D6FE2] to-[#0B3B8C] py-5 text-white">
+              <Gift className="h-7 w-7 text-[#FDE047]" />
+              <span className="mt-1 text-[10px] font-extrabold text-[#FDE047] tabular-nums">
+                {lanes[lanes.length - 1].toFixed(2)}×
+              </span>
+            </div>
+          </div>
         </div>
 
         <p className="text-center text-xs font-semibold text-[#3C5C84]">{message}</p>
 
+        {/* Controls */}
         <div className="flex flex-col gap-3 rounded-2xl border border-[#D4E3FA] bg-white p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold text-[#0B2342]">Сложность</span>
+            <div className="flex gap-1.5">
+              {DIFFICULTIES.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={phase === 'playing' || phase === 'stepping'}
+                  onClick={() => {
+                    setDifficulty(item.id);
+                    setStep(0);
+                    setHitLane(null);
+                  }}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                    difficulty === item.id
+                      ? 'bg-[#0B2342] text-white'
+                      : 'bg-[#EEF4FC] text-[#0B2342] hover:bg-[#DCEAFF]'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-bold text-[#0B2342]">Ставка (★)</span>
             <div className="flex flex-wrap gap-1.5">
@@ -156,9 +254,9 @@ export const GiftRoadGame: React.FC<GiftRoadGameProps> = ({
                 <button
                   key={amount}
                   type="button"
-                  disabled={phase === 'playing'}
+                  disabled={phase === 'playing' || phase === 'stepping'}
                   onClick={() => setBet(amount)}
-                  className={`rounded-lg px-2.5 py-1.5 text-xs font-bold tabular-nums ${
+                  className={`rounded-lg px-2.5 py-1.5 text-xs font-bold tabular-nums transition ${
                     bet === amount ? 'bg-[#1D6FE2] text-white' : 'bg-[#EEF4FC] text-[#0B2342]'
                   }`}
                 >
@@ -168,29 +266,39 @@ export const GiftRoadGame: React.FC<GiftRoadGameProps> = ({
             </div>
           </div>
 
-          {phase === 'playing' ? (
-            <button
-              type="button"
-              disabled={currentRow === 0}
-              onClick={cashOut}
-              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#059669] px-4 py-3 text-sm font-extrabold text-white shadow-md hover:bg-[#047857] disabled:bg-[#9FB5CE]"
-            >
-              <Star className="h-4 w-4 fill-amber-300 text-amber-300" />
-              <span className="tabular-nums">
-                {currentRow === 0
-                  ? 'Сделай первый шаг'
-                  : `Забрать ${formatStars(Math.round(bet * multiplier))} ★ (${formatMultiplier(multiplier)})`}
-              </span>
-            </button>
+          {phase === 'playing' || phase === 'stepping' ? (
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={phase === 'stepping' || step === 0}
+                onClick={cashOut}
+                className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl bg-[#059669] px-3 py-3 text-xs font-extrabold text-white shadow-md transition hover:bg-[#047857] active:scale-95 disabled:bg-[#9FB5CE] sm:text-sm"
+              >
+                <Star className="h-4 w-4 fill-amber-300 text-amber-300" />
+                <span className="tabular-nums">
+                  {step === 0 ? 'Забрать' : `Забрать ${formatStars(currentWin)}`}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={phase === 'stepping'}
+                onClick={stepForward}
+                className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl bg-[#1D6FE2] px-3 py-3 text-xs font-extrabold text-white shadow-md transition hover:bg-[#1558BD] active:scale-95 disabled:bg-[#9FB5CE] sm:text-sm"
+              >
+                <span>{phase === 'stepping' ? 'Шаг...' : 'Шаг вперёд'}</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
           ) : (
             <button
               type="button"
               disabled={stars < bet}
-              onClick={start}
-              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#1D6FE2] px-4 py-3 text-sm font-extrabold text-white shadow-md hover:bg-[#1558BD] disabled:bg-[#9FB5CE]"
+              onClick={startRun}
+              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#1D6FE2] px-4 py-3 text-sm font-extrabold text-white shadow-md transition hover:bg-[#1558BD] active:scale-[0.98] disabled:bg-[#9FB5CE]"
             >
+              <ArrowRight className="h-4 w-4" />
               <span className="tabular-nums">
-                {phase === 'idle' ? `Начать путь · ${bet} ★` : `Сыграть ещё · ${bet} ★`}
+                {phase === 'idle' ? `Начать игру · ${bet} ★` : `Сыграть ещё · ${bet} ★`}
               </span>
             </button>
           )}

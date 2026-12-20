@@ -8,8 +8,7 @@ export type GameId =
   | 'giftdrop'
   | 'mineslot'
   | 'mines'
-  | 'pepejump'
-  | 'plane'
+  | 'tower'
   | 'giftroad';
 
 export interface GameCatalogItem {

@@ -1,0 +1,6 @@
+{
+  "name": "EasyGames",
+  "description": "EasyGames — новогодний игровой хаб для Telegram Mini App с мини-играми, кейсами, заданиями и таблицей лидеров.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

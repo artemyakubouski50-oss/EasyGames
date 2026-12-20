@@ -1,63 +1,92 @@
 import React from 'react';
-import { Bell, Crown, Diamond, Gift, Snowflake, Star, TreePine, Sparkles } from 'lucide-react';
-import type { GameId, GiftPrize } from '../types/game';
+import {
+  Bell,
+  Crown,
+  Diamond,
+  Flower2,
+  Gift,
+  Heart,
+  Rocket,
+  Snowflake,
+  Sparkles,
+  Star,
+  TreePine,
+  Trophy,
+  Watch,
+} from 'lucide-react';
+import type { GameId, GiftIconName, GiftPrize } from '../types/game';
+
+export function GiftEmojiBadge({
+  emoji,
+  icon,
+  size = 'md',
+}: {
+  emoji?: string;
+  icon?: GiftIconName;
+  size?: 'sm' | 'md' | 'lg' | 'xl';
+}) {
+  const sizeClass =
+    size === 'xl'
+      ? 'text-5xl leading-none'
+      : size === 'lg'
+        ? 'text-3xl leading-none'
+        : size === 'sm'
+          ? 'text-lg leading-none'
+          : 'text-2xl leading-none';
+
+  if (emoji) {
+    return (
+      <span className={`inline-flex select-none items-center justify-center ${sizeClass}`} role="img" aria-hidden="true">
+        {emoji}
+      </span>
+    );
+  }
+  return <GiftIcon icon={icon || 'gift'} className="h-6 w-6" />;
+}
 
 export function GiftIcon({
   icon,
   className = 'w-6 h-6',
 }: {
-  icon: GiftPrize['icon'];
+  icon: GiftIconName;
   className?: string;
 }) {
   switch (icon) {
+    case 'heart':
+      return <Heart className={className} />;
+    case 'rose':
+    case 'bouquet':
+      return <Flower2 className={className} />;
+    case 'rocket':
+      return <Rocket className={className} />;
+    case 'trophy':
+      return <Trophy className={className} />;
+    case 'watch':
+      return <Watch className={className} />;
     case 'snowflake':
       return <Snowflake className={className} />;
     case 'gift':
+    case 'cake':
       return <Gift className={className} />;
     case 'star':
       return <Star className={className} />;
     case 'crown':
       return <Crown className={className} />;
     case 'diamond':
+    case 'ring':
+    case 'shard':
       return <Diamond className={className} />;
     case 'tree':
       return <TreePine className={className} />;
     case 'bell':
       return <Bell className={className} />;
-    case 'skate':
+    default:
       return <Sparkles className={className} />;
   }
 }
 
 export function SecondaryCardArt({ id }: { id: GameId }) {
   switch (id) {
-    case 'giveaways':
-      return (
-        <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-gradient-to-br from-[#0F2A5E] via-[#1B499B] to-[#0B1E42] pb-7 sm:pb-10">
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_30%,rgba(56,189,248,0.35),transparent_60%)]" />
-          <svg viewBox="0 0 120 120" className="relative h-16 w-16 drop-shadow-[0_12px_20px_rgba(0,0,0,0.35)] sm:h-28 sm:w-28">
-            <path
-              d="M22 66c0-20 17-34 38-34s38 14 38 34c0 6-3 10-8 10H30c-5 0-8-4-8-10Z"
-              fill="#E2EEFF"
-              stroke="#38BDF8"
-              strokeWidth="2.5"
-            />
-            <path
-              d="M28 74c8-6 20-8 32-8s24 2 32 8l12 6c-12 6-26 9-44 9s-32-3-44-9l12-6Z"
-              fill="#1D6FE2"
-              stroke="#93C5FD"
-              strokeWidth="2"
-            />
-            <path
-              d="M44 58l28-11-5 24-10-6-6 6-2-8-5-5Z"
-              fill="#1D6FE2"
-            />
-            <circle cx="92" cy="30" r="6" fill="#FDE047" opacity="0.9" />
-            <circle cx="24" cy="34" r="3" fill="#FFFFFF" opacity="0.85" />
-          </svg>
-        </div>
-      );
-
     case 'mineslot':
       return (
         <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-gradient-to-br from-[#0284C7] via-[#1D6FE2] to-[#0F2C6B] pb-8 sm:pb-12">
@@ -122,14 +151,12 @@ export function SecondaryCardArt({ id }: { id: GameId }) {
     case 'giftroad':
       return (
         <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-gradient-to-b from-[#0E2F63] via-[#1B53A8] to-[#081F44] pt-4 pb-10 sm:pt-0 sm:pb-10">
-          {/* Dashed snowy road lanes */}
           <div className="absolute inset-x-0 top-[26%] bottom-[32%] flex justify-evenly border-y-2 border-white/35 bg-[#112647]/70 sm:top-[24%] sm:bottom-[26%]">
             <span className="h-full w-0.5 border-l-2 border-dashed border-sky-200/50" />
             <span className="h-full w-0.5 border-l-2 border-dashed border-sky-200/50" />
           </div>
 
           <div className="relative z-10 flex items-center gap-1.5 sm:gap-3">
-            {/* Festive Chicken/Snowman runner */}
             <svg viewBox="0 0 64 64" className="h-10 w-10 drop-shadow-[0_6px_12px_rgba(0,0,0,0.45)] sm:h-16 sm:w-16">
               <circle cx="32" cy="36" r="18" fill="#FFFFFF" stroke="#BAE6FD" strokeWidth="2.5" />
               <path d="M22 21 L42 21 L35 7 L25 14 Z" fill="#1D6FE2" stroke="#FFFFFF" strokeWidth="2" />
@@ -141,7 +168,7 @@ export function SecondaryCardArt({ id }: { id: GameId }) {
             </svg>
             <div className="flex flex-col items-center gap-0.5 sm:gap-1">
               <span className="rounded-full bg-[#F59E0B] px-1.5 py-0.5 text-[8px] font-extrabold text-[#0B2342] shadow-md sm:text-[11px]">
-                ×3.6
+                ×3.95
               </span>
               <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-amber-200 bg-gradient-to-b from-amber-300 to-amber-500 text-[#0B2342] shadow-lg sm:h-10 sm:w-10 sm:rounded-xl">
                 <Gift className="h-3.5 w-3.5 sm:h-5 sm:w-5" />
@@ -160,15 +187,40 @@ export function SecondaryCardArt({ id }: { id: GameId }) {
   }
 }
 
-export function rarityStyles(rarity: GiftPrize['rarity']): { label: string; colorClass: string; bgClass: string } {
+export function rarityStyles(rarity: GiftPrize['rarity']): {
+  label: string;
+  colorClass: string;
+  bgClass: string;
+  glowClass: string;
+} {
   switch (rarity) {
     case 'common':
-      return { label: 'Обычный', colorClass: 'text-[#3B6296]', bgClass: 'bg-[#E9F2FF] border-[#CFE1FA]' };
+      return {
+        label: 'Обычный',
+        colorClass: 'text-[#3B6296]',
+        bgClass: 'bg-[#F0F6FF] border-[#CFE1FA]',
+        glowClass: '',
+      };
     case 'rare':
-      return { label: 'Редкий', colorClass: 'text-[#1558BD]', bgClass: 'bg-[#DCEAFF] border-[#9EC3F8]' };
+      return {
+        label: 'Редкий',
+        colorClass: 'text-[#1558BD]',
+        bgClass: 'bg-[#E0EDFF] border-[#93C5FD]',
+        glowClass: 'shadow-[0_6px_16px_-8px_rgba(29,111,226,0.45)]',
+      };
     case 'epic':
-      return { label: 'Эпик', colorClass: 'text-[#0B4A99]', bgClass: 'bg-[#CFE7FF] border-[#38BDF8]' };
+      return {
+        label: 'Эпик',
+        colorClass: 'text-[#0B4A99]',
+        bgClass: 'bg-gradient-to-b from-[#E0F2FE] to-[#DBEAFE] border-[#38BDF8]',
+        glowClass: 'shadow-[0_8px_20px_-8px_rgba(56,189,248,0.65)]',
+      };
     case 'legendary':
-      return { label: 'Легенда', colorClass: 'text-[#92400E]', bgClass: 'bg-[#FEF3C7] border-[#F59E0B]' };
+      return {
+        label: 'Легенда · NFT',
+        colorClass: 'text-[#92400E]',
+        bgClass: 'bg-gradient-to-b from-[#FFFBEB] to-[#FEF3C7] border-[#F59E0B]',
+        glowClass: 'shadow-[0_10px_24px_-8px_rgba(245,158,11,0.55)]',
+      };
   }
 }

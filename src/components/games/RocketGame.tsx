@@ -138,13 +138,14 @@ export const RocketGame: React.FC<RocketGameProps> = ({
 
   useEffect(() => {
     return () => {
+      flightRef.current.active = false;
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
   }, []);
 
   const startFlight = () => {
-    if (stars < bet) {
-      setMessage('Недостаточно звёзд для запуска');
+    if (bet < 10 || stars < bet) {
+      setMessage(bet < 10 ? 'Минимальная ставка — 10 ★' : 'Недостаточно звёзд для запуска');
       return;
     }
     const crashPoint = rollCrashPoint();
@@ -244,8 +245,22 @@ export const RocketGame: React.FC<RocketGameProps> = ({
         <p className="text-center text-xs font-semibold text-[#3C5C84]">{message}</p>
 
         <div className="flex flex-col gap-3 rounded-2xl border border-[#D4E3FA] bg-white p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-bold text-[#0B2342]">Ставка (★)</span>
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-[#0B2342]">Ставка (от 10 ★)</span>
+              <input
+                type="number"
+                min={10}
+                disabled={phase === 'flying'}
+                value={bet || ''}
+                onChange={(e) => setBet(Math.max(0, Math.round(Number(e.target.value) || 0)))}
+                onBlur={() => {
+                  if (bet < 10) setBet(10);
+                }}
+                aria-label="Своя ставка в звёздах"
+                className="w-24 rounded-lg border border-[#C6DDFB] bg-[#F6FAFF] px-2.5 py-1 text-right text-xs font-extrabold text-[#0B2342] tabular-nums outline-none focus:border-[#1D6FE2]"
+              />
+            </div>
             <div className="flex flex-wrap gap-1.5">
               {BET_OPTIONS.map((amount) => (
                 <button
@@ -279,13 +294,15 @@ export const RocketGame: React.FC<RocketGameProps> = ({
           ) : (
             <button
               type="button"
-              disabled={stars < bet}
+              disabled={bet < 10 || stars < bet}
               onClick={startFlight}
               className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#1D6FE2] px-4 py-3 text-sm font-extrabold text-white shadow-md transition hover:bg-[#1558BD] active:scale-[0.98] disabled:bg-[#9FB5CE]"
             >
               <Rocket className="h-4 w-4" />
               <span className="tabular-nums">
-                {phase === 'idle' ? `Запустить · ${bet} ★` : `Новый полёт · ${bet} ★`}
+                {phase === 'idle'
+                  ? `Запустить · ${Math.max(10, bet || 0)} ★`
+                  : `Новый полёт · ${Math.max(10, bet || 0)} ★`}
               </span>
             </button>
           )}

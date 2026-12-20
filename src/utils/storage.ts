@@ -1,6 +1,6 @@
 import type { PlayerState, TelegramUserInfo } from '../types/game';
 
-const STORAGE_KEY = 'easygames_state_v1';
+const STORAGE_KEY = 'easygames_state_v2';
 
 interface TelegramWebApp {
   ready?: () => void;
@@ -8,10 +8,14 @@ interface TelegramWebApp {
   setHeaderColor?: (color: string) => void;
   setBackgroundColor?: (color: string) => void;
   isVersionAtLeast?: (version: string) => boolean;
+  openInvoice?: (url: string, callback?: (status: 'paid' | 'cancelled' | 'failed' | 'pending') => void) => void;
+  openLink?: (url: string) => void;
+  openTelegramLink?: (url: string) => void;
   HapticFeedback?: {
     impactOccurred?: (style: 'light' | 'medium' | 'heavy') => void;
     notificationOccurred?: (type: 'error' | 'success' | 'warning') => void;
   };
+  initData?: string;
   initDataUnsafe?: {
     user?: {
       id?: number;
@@ -29,23 +33,27 @@ declare global {
   }
 }
 
+export function getTelegramInitData(): string {
+  if (typeof window === 'undefined') return '';
+  return window.Telegram?.WebApp?.initData || '';
+}
+
 export function detectTelegramUser(): TelegramUserInfo {
   if (typeof window !== 'undefined') {
     const tgUser = window.Telegram?.WebApp?.initDataUnsafe?.user;
     if (tgUser?.first_name) {
-      const idTail = tgUser.id ? String(tgUser.id).slice(-4) : '2027';
+      const idTail = tgUser.id ? String(tgUser.id).slice(-4) : '0000';
       return {
         id: tgUser.id,
         firstName: tgUser.first_name,
         username: tgUser.username ? `@${tgUser.username}` : undefined,
-        walletLabel: `EG...${idTail}`,
+        walletLabel: `TG-${idTail}`,
       };
     }
   }
   return {
-    firstName: 'Игрок EasyGames',
-    username: '@easy_player',
-    walletLabel: 'EG27...TxyN',
+    firstName: 'Гость',
+    walletLabel: 'EG-LOCAL',
   };
 }
 
@@ -80,29 +88,27 @@ export function triggerHaptic(type: 'light' | 'medium' | 'success' | 'error'): v
   }
 }
 
+// No free starter stars: stars are valuable and topped up via Telegram Invoices or Crypto.
 export function createInitialPlayerState(): PlayerState {
   return {
-    stars: 500,
+    stars: 0,
     totalWon: 0,
+    totalWagered: 0,
+    totalLost: 0,
+    totalDeposited: 0,
+    rakebackAccrued: 0,
+    cashbackAccrued: 0,
     gamesPlayed: 0,
     casesOpened: 0,
-    inventory: [
-      {
-        uid: 'starter-gift-1',
-        prizeId: 'snow-1',
-        name: 'Снежинка приветствия',
-        rarity: 'common',
-        starsValue: 25,
-        icon: 'snowflake',
-        obtainedAt: Date.now(),
-      },
-    ],
-    completedTaskIds: [],
-    claimedCalendarDays: [],
-    joinedGiveawayIds: [],
+    inventory: [],
+    channelSubscribed: false,
+    channelRewardClaimed: false,
     lastDailyCaseAt: null,
     history: [],
     soundEnabled: true,
+    banned: false,
+    banReason: null,
+    isAdmin: false,
     user: detectTelegramUser(),
   };
 }
@@ -118,13 +124,23 @@ export function loadPlayerState(): PlayerState {
     return {
       ...fallback,
       ...parsed,
-      stars: typeof parsed.stars === 'number' && Number.isFinite(parsed.stars) ? Math.max(0, Math.round(parsed.stars)) : fallback.stars,
-      inventory: Array.isArray(parsed.inventory) ? parsed.inventory : fallback.inventory,
-      completedTaskIds: Array.isArray(parsed.completedTaskIds) ? parsed.completedTaskIds : [],
-      claimedCalendarDays: Array.isArray(parsed.claimedCalendarDays) ? parsed.claimedCalendarDays : [],
-      joinedGiveawayIds: Array.isArray(parsed.joinedGiveawayIds) ? parsed.joinedGiveawayIds : [],
-      history: Array.isArray(parsed.history) ? parsed.history.slice(0, 20) : [],
+      stars:
+        typeof parsed.stars === 'number' && Number.isFinite(parsed.stars)
+          ? Math.max(0, Math.round(parsed.stars))
+          : 0,
+      totalWagered: typeof parsed.totalWagered === 'number' ? Math.max(0, Math.round(parsed.totalWagered)) : 0,
+      totalLost: typeof parsed.totalLost === 'number' ? Math.max(0, Math.round(parsed.totalLost)) : 0,
+      totalDeposited: typeof parsed.totalDeposited === 'number' ? Math.max(0, Math.round(parsed.totalDeposited)) : 0,
+      rakebackAccrued: typeof parsed.rakebackAccrued === 'number' ? Math.max(0, parsed.rakebackAccrued) : 0,
+      cashbackAccrued: typeof parsed.cashbackAccrued === 'number' ? Math.max(0, parsed.cashbackAccrued) : 0,
+      inventory: Array.isArray(parsed.inventory) ? parsed.inventory : [],
+      channelSubscribed: Boolean(parsed.channelSubscribed),
+      channelRewardClaimed: Boolean(parsed.channelRewardClaimed),
+      history: Array.isArray(parsed.history) ? parsed.history.slice(0, 30) : [],
       soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true,
+      banned: Boolean(parsed.banned),
+      banReason: typeof parsed.banReason === 'string' ? parsed.banReason : null,
+      isAdmin: false, // ALWAYS verified by the server via Telegram initData HMAC
       user: detectedUser.id ? detectedUser : parsed.user || fallback.user,
     };
   } catch {

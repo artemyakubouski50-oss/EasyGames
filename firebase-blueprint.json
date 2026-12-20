@@ -1,0 +1,106 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Private player balance, stats, and preferences stored per authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "stars": { "type": "number" },
+        "totalWon": { "type": "number" },
+        "gamesPlayed": { "type": "number" },
+        "casesOpened": { "type": "number" },
+        "channelSubscribed": { "type": "boolean" },
+        "channelRewardClaimed": { "type": "boolean" },
+        "lastDailyCaseAt": { "type": "number" },
+        "soundEnabled": { "type": "boolean" },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "username": { "type": "string", "maxLength": 64 },
+        "walletLabel": { "type": "string", "maxLength": 40 },
+        "telegramId": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "stars",
+        "totalWon",
+        "gamesPlayed",
+        "casesOpened",
+        "channelSubscribed",
+        "channelRewardClaimed",
+        "soundEnabled",
+        "displayName",
+        "walletLabel",
+        "updatedAt",
+        "createdAt"
+      ]
+    },
+    "OwnedGiftDoc": {
+      "title": "OwnedGiftDoc",
+      "description": "Gift or NFT owned by a player inside their inventory subcollection.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "prizeId": { "type": "string", "maxLength": 80 },
+        "name": { "type": "string", "maxLength": 80 },
+        "rarity": { "type": "string", "enum": ["common", "rare", "epic", "legendary"] },
+        "starsValue": { "type": "number" },
+        "icon": { "type": "string", "maxLength": 32 },
+        "emoji": { "type": "string", "maxLength": 16 },
+        "isNft": { "type": "boolean" },
+        "obtainedAt": { "type": "number" }
+      },
+      "required": ["uid", "ownerId", "prizeId", "name", "rarity", "starsValue", "icon", "emoji", "obtainedAt"]
+    },
+    "HistoryEntryDoc": {
+      "title": "HistoryEntryDoc",
+      "description": "Recent balance change or game event for a player.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "gameTitle": { "type": "string", "maxLength": 80 },
+        "delta": { "type": "number" },
+        "detail": { "type": "string", "maxLength": 160 },
+        "timestamp": { "type": "number" }
+      },
+      "required": ["id", "ownerId", "gameTitle", "delta", "detail", "timestamp"]
+    },
+    "LeaderboardDoc": {
+      "title": "LeaderboardDoc",
+      "description": "Public leaderboard entry containing zero PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "handle": { "type": "string", "maxLength": 64 },
+        "avatarInitial": { "type": "string", "maxLength": 4 },
+        "stars": { "type": "number" },
+        "totalWon": { "type": "number" },
+        "gamesPlayed": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["uid", "displayName", "handle", "avatarInitial", "stars", "totalWon", "gamesPlayed", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/players/{playerId}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Private player profile and balance document accessible only by the owner."
+    },
+    "/players/{playerId}/inventory/{giftId}": {
+      "schema": { "$ref": "#/entities/OwnedGiftDoc" },
+      "description": "Owned Telegram gifts and NFTs belonging to the player."
+    },
+    "/players/{playerId}/history/{entryId}": {
+      "schema": { "$ref": "#/entities/HistoryEntryDoc" },
+      "description": "Recent player actions and game results."
+    },
+    "/leaderboard/{playerId}": {
+      "schema": { "$ref": "#/entities/LeaderboardDoc" },
+      "description": "Real public player rankings without PII."
+    }
+  }
+}

@@ -4,7 +4,6 @@ export type GameId =
   | 'upgrader'
   | 'rocket'
   | 'plinko'
-  | 'giveaways'
   | 'giftdrop'
   | 'mineslot'
   | 'mines'
@@ -22,13 +21,41 @@ export interface GameCatalogItem {
   accentTo: string;
 }
 
+export type GiftIconName =
+  | 'heart'
+  | 'bear'
+  | 'rose'
+  | 'cake'
+  | 'bouquet'
+  | 'rocket'
+  | 'trophy'
+  | 'ring'
+  | 'diamond'
+  | 'gift'
+  | 'star'
+  | 'crown'
+  | 'pepe'
+  | 'cap'
+  | 'watch'
+  | 'peach'
+  | 'shard'
+  | 'champagne'
+  | 'snowflake'
+  | 'bell'
+  | 'tree'
+  | 'skate';
+
 export interface GiftPrize {
   id: string;
   name: string;
   rarity: 'common' | 'rare' | 'epic' | 'legendary';
   starsValue: number;
-  icon: 'snowflake' | 'gift' | 'star' | 'crown' | 'diamond' | 'tree' | 'bell' | 'skate';
+  icon: GiftIconName;
+  emoji: string;
   weight: number;
+  isNft?: boolean;
+  isStarsOnly?: boolean;
+  category?: 'telegram' | 'nft' | 'stars';
 }
 
 export interface OwnedGift {
@@ -37,7 +64,9 @@ export interface OwnedGift {
   name: string;
   rarity: GiftPrize['rarity'];
   starsValue: number;
-  icon: GiftPrize['icon'];
+  icon: GiftIconName;
+  emoji: string;
+  isNft?: boolean;
   obtainedAt: number;
 }
 
@@ -47,37 +76,46 @@ export interface CaseConfig {
   subtitle: string;
   price: number; // 0 = free daily
   isDaily?: boolean;
+  tag?: string;
   accentFrom: string;
   accentTo: string;
   prizes: GiftPrize[];
 }
 
-export interface TaskItem {
-  id: string;
-  title: string;
-  description: string;
-  rewardStars: number;
-  actionType: 'daily' | 'play' | 'case' | 'link';
-  targetUrl?: string;
-}
-
-export interface GiveawayItem {
-  id: string;
-  title: string;
-  prizeLabel: string;
-  starsPool: number;
-  participants: number;
-  endsInHours: number;
-  entryFee: number;
+export interface MarketRates {
+  starsRubRate: number;
+  tonRubRate: number;
+  tonUsdRate: number;
+  updatedAt: number;
+  source: 'live' | 'fallback';
+  giftTrends: Record<string, number>; // % 24h drift for live tracking feel
 }
 
 export interface LeaderboardEntry {
-  id: string;
-  name: string;
+  uid: string;
+  telegramId?: number;
+  displayName: string;
   handle: string;
+  avatarInitial: string;
   stars: number;
-  wins: number;
+  totalWon: number;
+  gamesPlayed: number;
+  updatedAt: number;
   isCurrentUser?: boolean;
+}
+
+export interface PaymentItem {
+  payload: string;
+  telegramId?: number;
+  method: 'stars' | 'ton';
+  amount: number;
+  tonAmount?: number;
+  rubAmount?: number;
+  comment?: string;
+  status: 'pending' | 'paid' | 'credited' | 'cancelled';
+  createdAt: number;
+  paidAt?: number;
+  creditedAt?: number;
 }
 
 export interface HistoryEntry {
@@ -98,22 +136,21 @@ export interface TelegramUserInfo {
 export interface PlayerState {
   stars: number;
   totalWon: number;
+  totalWagered: number;
+  totalLost: number;
+  totalDeposited: number;
+  rakebackAccrued: number;
+  cashbackAccrued: number;
   gamesPlayed: number;
   casesOpened: number;
   inventory: OwnedGift[];
-  completedTaskIds: string[];
-  claimedCalendarDays: number[];
-  joinedGiveawayIds: string[];
+  channelSubscribed: boolean;
+  channelRewardClaimed: boolean;
   lastDailyCaseAt: number | null;
   history: HistoryEntry[];
   soundEnabled: boolean;
+  banned?: boolean;
+  banReason?: string | null;
+  isAdmin?: boolean;
   user: TelegramUserInfo;
-}
-
-export interface CountdownParts {
-  days: number;
-  hours: number;
-  minutes: number;
-  seconds: number;
-  isNewYear: boolean;
 }

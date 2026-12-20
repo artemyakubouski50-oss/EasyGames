@@ -1,0 +1,169 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidPlayer(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'stars', 'totalWon', 'gamesPlayed', 'casesOpened',
+          'channelSubscribed', 'channelRewardClaimed', 'soundEnabled',
+          'displayName', 'walletLabel', 'updatedAt', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'stars', 'totalWon', 'gamesPlayed', 'casesOpened',
+          'channelSubscribed', 'channelRewardClaimed', 'lastDailyCaseAt',
+          'soundEnabled', 'displayName', 'username', 'walletLabel',
+          'telegramId', 'updatedAt', 'createdAt'
+        ])
+        && data.uid == userId
+        && data.stars is number && data.stars >= 0 && data.stars <= 100000000
+        && data.totalWon is number && data.totalWon >= 0 && data.totalWon <= 1000000000
+        && data.gamesPlayed is number && data.gamesPlayed >= 0 && data.gamesPlayed <= 10000000
+        && data.casesOpened is number && data.casesOpened >= 0 && data.casesOpened <= 10000000
+        && data.channelSubscribed is bool
+        && data.channelRewardClaimed is bool
+        && (!('lastDailyCaseAt' in data) || data.lastDailyCaseAt == null || data.lastDailyCaseAt is number)
+        && data.soundEnabled is bool
+        && data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 80
+        && (!('username' in data) || (data.username is string && data.username.size() <= 64))
+        && data.walletLabel is string && data.walletLabel.size() > 0 && data.walletLabel.size() <= 40
+        && (!('telegramId' in data) || data.telegramId is number)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGift(data, giftId, ownerId) {
+      return data.keys().hasAll([
+          'uid', 'ownerId', 'prizeId', 'name', 'rarity', 'starsValue', 'icon', 'emoji', 'obtainedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'ownerId', 'prizeId', 'name', 'rarity', 'starsValue', 'icon', 'emoji', 'isNft', 'obtainedAt'
+        ])
+        && data.uid == giftId
+        && data.ownerId == ownerId
+        && data.prizeId is string && data.prizeId.size() > 0 && data.prizeId.size() <= 80
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 80
+        && data.rarity in ['common', 'rare', 'epic', 'legendary']
+        && data.starsValue is number && data.starsValue >= 0 && data.starsValue <= 10000000
+        && data.icon is string && data.icon.size() > 0 && data.icon.size() <= 32
+        && data.emoji is string && data.emoji.size() > 0 && data.emoji.size() <= 16
+        && (!('isNft' in data) || data.isNft is bool)
+        && data.obtainedAt is number && data.obtainedAt > 0;
+    }
+
+    function isValidHistory(data, entryId, ownerId) {
+      return data.keys().hasAll(['id', 'ownerId', 'gameTitle', 'delta', 'detail', 'timestamp'])
+        && data.keys().hasOnly(['id', 'ownerId', 'gameTitle', 'delta', 'detail', 'timestamp'])
+        && data.id == entryId
+        && data.ownerId == ownerId
+        && data.gameTitle is string && data.gameTitle.size() > 0 && data.gameTitle.size() <= 80
+        && data.delta is number && data.delta >= -100000000 && data.delta <= 100000000
+        && data.detail is string && data.detail.size() <= 160
+        && data.timestamp is number && data.timestamp > 0;
+    }
+
+    function isValidLeaderboard(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'handle', 'avatarInitial', 'stars', 'totalWon', 'gamesPlayed', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'handle', 'avatarInitial', 'stars', 'totalWon', 'gamesPlayed', 'updatedAt'
+        ])
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 80
+        && data.handle is string && data.handle.size() <= 64
+        && data.avatarInitial is string && data.avatarInitial.size() > 0 && data.avatarInitial.size() <= 4
+        && data.stars is number && data.stars >= 0 && data.stars <= 100000000
+        && data.totalWon is number && data.totalWon >= 0 && data.totalWon <= 1000000000
+        && data.gamesPlayed is number && data.gamesPlayed >= 0 && data.gamesPlayed <= 10000000
+        && data.updatedAt is number && data.updatedAt > 0;
+    }
+
+    // Player private profile
+    match /players/{playerId} {
+      allow get: if isValidId(playerId) && isOwner(playerId);
+      allow list: if false;
+      allow create: if isValidId(playerId)
+        && isOwner(playerId)
+        && isValidPlayer(incoming(), playerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(playerId)
+        && isOwner(playerId)
+        && isValidPlayer(incoming(), playerId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'stars', 'totalWon', 'gamesPlayed', 'casesOpened',
+          'channelSubscribed', 'channelRewardClaimed', 'lastDailyCaseAt',
+          'soundEnabled', 'displayName', 'username', 'walletLabel',
+          'telegramId', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      match /inventory/{giftId} {
+        allow get: if isValidId(playerId) && isValidId(giftId) && isOwner(playerId);
+        allow list: if isOwner(playerId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(playerId)
+          && isValidId(giftId)
+          && isOwner(playerId)
+          && exists(/databases/$(database)/documents/players/$(playerId))
+          && isValidGift(incoming(), giftId, playerId);
+        allow update: if false;
+        allow delete: if isValidId(playerId) && isValidId(giftId) && isOwner(playerId);
+      }
+
+      match /history/{entryId} {
+        allow get: if isValidId(playerId) && isValidId(entryId) && isOwner(playerId);
+        allow list: if isOwner(playerId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(playerId)
+          && isValidId(entryId)
+          && isOwner(playerId)
+          && exists(/databases/$(database)/documents/players/$(playerId))
+          && isValidHistory(incoming(), entryId, playerId);
+        allow update, delete: if false;
+      }
+    }
+
+    // Real public leaderboard (zero PII)
+    match /leaderboard/{playerId} {
+      allow get: if isValidId(playerId);
+      allow list: if resource.data.totalWon >= 0;
+      allow create: if isValidId(playerId)
+        && isOwner(playerId)
+        && isValidLeaderboard(incoming(), playerId);
+      allow update: if isValidId(playerId)
+        && isOwner(playerId)
+        && isValidLeaderboard(incoming(), playerId)
+        && incoming().uid == existing().uid
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'handle', 'avatarInitial', 'stars', 'totalWon', 'gamesPlayed', 'updatedAt'
+        ]);
+      allow delete: if isValidId(playerId) && isOwner(playerId);
+    }
+  }
+}

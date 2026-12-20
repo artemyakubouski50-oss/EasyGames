@@ -1,49 +1,72 @@
 import React, { useState } from 'react';
 import { Gift, Star } from 'lucide-react';
-import { GIFT_POOL } from '../../data/catalog';
-import { formatStars } from '../../game/rules';
-import type { GiftPrize } from '../../types/game';
+import { TELEGRAM_GIFTS_CATALOG } from '../../data/catalog';
+import { MIN_BET_STARS, formatStars } from '../../game/rules';
+import type { GiftPrize, MarketRates } from '../../types/game';
 import { playClickSound, playWinSound } from '../../utils/audio';
 import { triggerHaptic } from '../../utils/storage';
-import { GiftIcon, rarityStyles } from '../GameArtwork';
+import { BetControl } from '../BetControl';
+import { GiftEmojiBadge, rarityStyles } from '../GameArtwork';
 import { GameModalShell } from '../GameModalShell';
 
 interface GiftDropGameProps {
   stars: number;
+  rates: MarketRates;
   soundEnabled: boolean;
   onToggleSound: () => void;
   onWinGift: (prize: GiftPrize, cost: number) => void;
   onClose: () => void;
 }
 
-const DROP_COST = 95;
+function pickScaledGift(bet: number): GiftPrize {
+  // Roll multiplier with house edge and pick closest Telegram/NFT gift scaled to stake
+  const r = Math.random();
+  let mult = 0.55;
+  if (r < 0.44) mult = 0.35;
+  else if (r < 0.72) mult = 0.65;
+  else if (r < 0.87) mult = 1.1;
+  else if (r < 0.95) mult = 1.65;
+  else if (r < 0.99) mult = 2.6;
+  else mult = 5.0;
 
-function pickGift(): GiftPrize {
-  const total = GIFT_POOL.reduce((s, p) => s + p.weight, 0);
-  let cursor = Math.random() * total;
-  for (const item of GIFT_POOL) {
-    cursor -= item.weight;
-    if (cursor <= 0) return item;
+  const targetVal = Math.max(5, Math.round(bet * mult));
+  let best = TELEGRAM_GIFTS_CATALOG[0];
+  let bestDiff = Math.abs(best.starsValue - targetVal);
+  for (const item of TELEGRAM_GIFTS_CATALOG) {
+    const diff = Math.abs(item.starsValue - targetVal);
+    if (diff < bestDiff) {
+      best = item;
+      bestDiff = diff;
+    }
   }
-  return GIFT_POOL[0];
+  return {
+    ...best,
+    starsValue: targetVal,
+  };
 }
 
 export const GiftDropGame: React.FC<GiftDropGameProps> = ({
   stars,
+  rates,
   soundEnabled,
   onToggleSound,
   onWinGift,
   onClose,
 }) => {
+  const [bet, setBet] = useState(50);
   const [openedIdx, setOpenedIdx] = useState<number | null>(null);
   const [lastPrize, setLastPrize] = useState<GiftPrize | null>(null);
+  const [lastCost, setLastCost] = useState(50);
+
+  const safeBet = Math.max(MIN_BET_STARS, Math.round(bet || MIN_BET_STARS));
 
   const openBox = (idx: number) => {
-    if (stars < DROP_COST) return;
-    const prize = pickGift();
+    if (openedIdx !== null || bet < MIN_BET_STARS || stars < safeBet || safeBet < MIN_BET_STARS) return;
+    const prize = pickScaledGift(safeBet);
     setOpenedIdx(idx);
     setLastPrize(prize);
-    onWinGift(prize, DROP_COST);
+    setLastCost(safeBet);
+    onWinGift(prize, safeBet);
     playWinSound(soundEnabled);
     triggerHaptic('success');
     window.setTimeout(() => playClickSound(soundEnabled), 80);
@@ -57,7 +80,7 @@ export const GiftDropGame: React.FC<GiftDropGameProps> = ({
   return (
     <GameModalShell
       title="Гифтопад"
-      subtitle="Выбери одну из 6 новогодних коробок"
+      subtitle="Своя ставка от 10 ★ · выбери коробку"
       stars={stars}
       soundEnabled={soundEnabled}
       onToggleSound={onToggleSound}
@@ -71,21 +94,21 @@ export const GiftDropGame: React.FC<GiftDropGameProps> = ({
               <button
                 key={idx}
                 type="button"
-                disabled={openedIdx !== null || stars < DROP_COST}
+                disabled={openedIdx !== null || stars < safeBet}
                 onClick={() => openBox(idx)}
                 className={`flex aspect-square flex-col items-center justify-center rounded-2xl border-2 p-2 transition duration-200 ${
                   isPicked
                     ? 'scale-105 border-[#FDE047] bg-white text-[#0B2342] shadow-lg'
                     : openedIdx !== null
                       ? 'border-white/25 bg-white/15 text-white/50'
-                      : 'border-white/75 bg-gradient-to-b from-[#FFFFFF] to-[#DBEAFE] text-[#1D6FE2] shadow-[0_6px_0_rgba(11,35,66,0.28)] hover:-translate-y-1 active:translate-y-0'
+                      : 'border-white/75 bg-gradient-to-b from-[#FFFFFF] to-[#DBEAFE] text-[#1D6FE2] shadow-[0_6px_0_rgba(11,35,66,0.28)] hover:-translate-y-1 active:translate-y-0 disabled:opacity-60'
                 }`}
               >
                 {isPicked && lastPrize ? (
                   <>
-                    <GiftIcon icon={lastPrize.icon} className="h-8 w-8 text-[#1D6FE2]" />
+                    <GiftEmojiBadge emoji={lastPrize.emoji} size="lg" />
                     <span className="mt-1 text-[10px] font-extrabold text-[#92400E] tabular-nums">
-                      +{lastPrize.starsValue} ★
+                      {formatStars(lastPrize.starsValue)} ★
                     </span>
                   </>
                 ) : (
@@ -100,35 +123,42 @@ export const GiftDropGame: React.FC<GiftDropGameProps> = ({
         </div>
 
         {lastPrize ? (
-          <div className="flex flex-col items-center gap-3 rounded-2xl border border-[#CFE2FC] bg-white p-4 text-center animate-pop-in">
+          <div className="flex flex-col items-center gap-2.5 rounded-2xl border border-[#CFE2FC] bg-white p-4 text-center animate-pop-in">
             <span
               className={`rounded-lg border px-2.5 py-0.5 text-[11px] font-bold ${rarityStyles(lastPrize.rarity).bgClass} ${rarityStyles(lastPrize.rarity).colorClass}`}
             >
               {rarityStyles(lastPrize.rarity).label}
             </span>
             <p className="font-display text-lg font-extrabold text-[#0B2342]">
-              {lastPrize.name}
+              {lastPrize.emoji} {lastPrize.name}
             </p>
             <p className="text-xs font-semibold text-[#506A8E] tabular-nums">
-              Подарок добавлен в профиль · стоимость {formatStars(lastPrize.starsValue)} ★
+              Ставка: {formatStars(lastCost)} ★ · Ценность подарка: {formatStars(lastPrize.starsValue)} ★
             </p>
             <button
               type="button"
-              disabled={stars < DROP_COST}
               onClick={resetBoxes}
-              className="mt-1 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#1D6FE2] px-6 py-2.5 text-sm font-extrabold text-white shadow-sm hover:bg-[#1558BD] active:scale-95 disabled:bg-[#9FB5CE]"
+              className="mt-1 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#1D6FE2] px-6 py-2.5 text-sm font-extrabold text-white shadow-sm hover:bg-[#1558BD] active:scale-95"
             >
               <Gift className="h-4 w-4" />
-              <span>Открыть ещё · {DROP_COST} ★</span>
+              <span>Выбрать коробку ещё раз</span>
             </button>
           </div>
         ) : (
-          <div className="flex items-center justify-between rounded-2xl border border-[#D4E3FA] bg-white px-4 py-3">
-            <span className="text-xs font-bold text-[#0B2342]">Цена коробки</span>
-            <span className="inline-flex items-center gap-1 text-sm font-extrabold text-[#92400E] tabular-nums">
-              <Star className="h-4 w-4 fill-[#F59E0B] text-[#F59E0B]" />
-              {DROP_COST}
-            </span>
+          <div className="rounded-2xl border border-[#D4E3FA] bg-white p-4">
+            <BetControl
+              bet={bet}
+              maxStars={stars}
+              starsRubRate={rates.starsRubRate}
+              label="Цена коробки (своя ставка)"
+              onChange={setBet}
+            />
+            {stars < safeBet && (
+              <p className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[#B91C1C]">
+                <Star className="h-3.5 w-3.5" />
+                Недостаточно звёзд — пополните баланс через «+» вверху.
+              </p>
+            )}
           </div>
         )}
       </div>

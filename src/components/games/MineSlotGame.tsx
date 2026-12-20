@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Bell, Diamond, Gift, RefreshCw, Snowflake, Star, TreePine } from 'lucide-react';
 import { computeSlotPayout, formatStars, type SlotSymbol } from '../../game/rules';
 import { playClickSound, playLoseSound, playWinSound } from '../../utils/audio';
@@ -44,16 +44,26 @@ export const MineSlotGame: React.FC<MineSlotGameProps> = ({
   const [spinning, setSpinning] = useState(false);
   const [reels, setReels] = useState<[SlotSymbol, SlotSymbol, SlotSymbol]>(['star', 'gift', 'star']);
   const [status, setStatus] = useState('Собери пару или три символа в ряд');
+  const intervalRef = useRef<number | null>(null);
+  const timeoutRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (intervalRef.current) window.clearInterval(intervalRef.current);
+      if (timeoutRef.current) window.clearTimeout(timeoutRef.current);
+    };
+  }, []);
 
   const spin = () => {
-    if (spinning || stars < bet) return;
+    if (spinning || bet < 10 || stars < bet) return;
+    const wager = Math.round(bet);
     setSpinning(true);
     setStatus('Барабаны вращаются...');
-    onApplyResult('MineSlot', -bet, `Спин ${bet} ★`);
+    onApplyResult('MineSlot', -wager, `Спин ${wager} ★`);
     playClickSound(soundEnabled);
     triggerHaptic('light');
 
-    const interval = window.setInterval(() => {
+    intervalRef.current = window.setInterval(() => {
       setReels([
         SYMBOLS[Math.floor(Math.random() * SYMBOLS.length)],
         SYMBOLS[Math.floor(Math.random() * SYMBOLS.length)],
@@ -61,8 +71,12 @@ export const MineSlotGame: React.FC<MineSlotGameProps> = ({
       ]);
     }, 85);
 
-    window.setTimeout(() => {
-      window.clearInterval(interval);
+    timeoutRef.current = window.setTimeout(() => {
+      if (intervalRef.current) {
+        window.clearInterval(intervalRef.current);
+        intervalRef.current = null;
+      }
+      timeoutRef.current = null;
       const finalRow: [SlotSymbol, SlotSymbol, SlotSymbol] = [
         SYMBOLS[Math.floor(Math.random() * SYMBOLS.length)],
         SYMBOLS[Math.floor(Math.random() * SYMBOLS.length)],
@@ -70,7 +84,7 @@ export const MineSlotGame: React.FC<MineSlotGameProps> = ({
       ];
       setReels(finalRow);
       setSpinning(false);
-      const result = computeSlotPayout(bet, finalRow);
+      const result = computeSlotPayout(wager, finalRow);
       if (result.payout > 0) {
         onApplyResult('MineSlot', result.payout, `${result.label} ×${result.multiplier}`);
         setStatus(`${result.label} (×${result.multiplier}): +${formatStars(result.payout)} ★`);
@@ -86,7 +100,7 @@ export const MineSlotGame: React.FC<MineSlotGameProps> = ({
   return (
     <GameModalShell
       title="MineSlot"
-      subtitle="Зимний слот 3×1 с выплатой до ×7"
+      subtitle="Зимний слот 3×1 с выплатой до ×8"
       stars={stars}
       soundEnabled={soundEnabled}
       onToggleSound={onToggleSound}
@@ -109,14 +123,28 @@ export const MineSlotGame: React.FC<MineSlotGameProps> = ({
         <p className="text-center text-xs font-semibold text-[#3C5C84]">{status}</p>
 
         <div className="grid grid-cols-3 gap-2 text-center text-[11px] font-bold text-[#3C5C84]">
-          <div className="rounded-xl border border-[#D8E7FC] bg-white p-2">💎💎💎 ×7</div>
-          <div className="rounded-xl border border-[#D8E7FC] bg-white p-2">⭐⭐⭐ ×5</div>
-          <div className="rounded-xl border border-[#D8E7FC] bg-white p-2">Пара ×1.05–1.2</div>
+          <div className="rounded-xl border border-[#D8E7FC] bg-white p-2">💎💎💎 ×8</div>
+          <div className="rounded-xl border border-[#D8E7FC] bg-white p-2">⭐⭐⭐ ×5.5</div>
+          <div className="rounded-xl border border-[#D8E7FC] bg-white p-2">Пара ×1.15–1.35</div>
         </div>
 
         <div className="flex flex-col gap-3 rounded-2xl border border-[#D4E3FA] bg-white p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-bold text-[#0B2342]">Ставка (★)</span>
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-[#0B2342]">Ставка (от 10 ★)</span>
+              <input
+                type="number"
+                min={10}
+                disabled={spinning}
+                value={bet || ''}
+                onChange={(e) => setBet(Math.max(0, Math.round(Number(e.target.value) || 0)))}
+                onBlur={() => {
+                  if (bet < 10) setBet(10);
+                }}
+                aria-label="Своя ставка в звёздах"
+                className="w-24 rounded-lg border border-[#C6DDFB] bg-[#F6FAFF] px-2.5 py-1 text-right text-xs font-extrabold text-[#0B2342] tabular-nums outline-none focus:border-[#1D6FE2]"
+              />
+            </div>
             <div className="flex flex-wrap gap-1.5">
               {BET_OPTIONS.map((amount) => (
                 <button
@@ -136,12 +164,12 @@ export const MineSlotGame: React.FC<MineSlotGameProps> = ({
 
           <button
             type="button"
-            disabled={spinning || stars < bet}
+            disabled={spinning || bet < 10 || stars < bet}
             onClick={spin}
             className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#1D6FE2] px-4 py-3 text-sm font-extrabold text-white shadow-md transition hover:bg-[#1558BD] active:scale-[0.98] disabled:bg-[#9FB5CE]"
           >
             <RefreshCw className={`h-4 w-4 ${spinning ? 'animate-spin' : ''}`} />
-            <span className="tabular-nums">{spinning ? 'Вращение...' : `Крутить · ${bet} ★`}</span>
+            <span className="tabular-nums">{spinning ? 'Вращение...' : `Крутить · ${Math.max(10, bet || 0)} ★`}</span>
           </button>
         </div>
       </div>

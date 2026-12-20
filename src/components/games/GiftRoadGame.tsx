@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Gift, ShieldAlert, Star } from 'lucide-react';
 import {
   GIFT_ROAD_LANES,
@@ -40,13 +40,20 @@ export const GiftRoadGame: React.FC<GiftRoadGameProps> = ({
   const [step, setStep] = useState(0); // 0 = start curb, 1..7 = road lanes
   const [hitLane, setHitLane] = useState<number | null>(null);
   const [message, setMessage] = useState('Переведи снеговика через трассу к подарку');
+  const stepTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (stepTimerRef.current) window.clearTimeout(stepTimerRef.current);
+    };
+  }, []);
 
   const lanes = GIFT_ROAD_LANES[difficulty];
   const currentMult = getRoadMultiplier(difficulty, step);
   const currentWin = Math.round(bet * currentMult);
 
   const startRun = () => {
-    if (stars < bet) return;
+    if (bet < 10 || stars < bet) return;
     setStep(0);
     setHitLane(null);
     setPhase('playing');
@@ -62,7 +69,8 @@ export const GiftRoadGame: React.FC<GiftRoadGameProps> = ({
     setPhase('stepping');
     playClickSound(soundEnabled);
 
-    window.setTimeout(() => {
+    stepTimerRef.current = window.setTimeout(() => {
+      stepTimerRef.current = null;
       const safeProb = getRoadStepSafeProbability(difficulty, step);
       const survived = Math.random() < safeProb;
 
@@ -247,8 +255,22 @@ export const GiftRoadGame: React.FC<GiftRoadGameProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-bold text-[#0B2342]">Ставка (★)</span>
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-[#0B2342]">Ставка (от 10 ★)</span>
+              <input
+                type="number"
+                min={10}
+                disabled={phase === 'playing' || phase === 'stepping'}
+                value={bet || ''}
+                onChange={(e) => setBet(Math.max(0, Math.round(Number(e.target.value) || 0)))}
+                onBlur={() => {
+                  if (bet < 10) setBet(10);
+                }}
+                aria-label="Своя ставка в звёздах"
+                className="w-24 rounded-lg border border-[#C6DDFB] bg-[#F6FAFF] px-2.5 py-1 text-right text-xs font-extrabold text-[#0B2342] tabular-nums outline-none focus:border-[#1D6FE2]"
+              />
+            </div>
             <div className="flex flex-wrap gap-1.5">
               {BET_OPTIONS.map((amount) => (
                 <button
@@ -292,13 +314,15 @@ export const GiftRoadGame: React.FC<GiftRoadGameProps> = ({
           ) : (
             <button
               type="button"
-              disabled={stars < bet}
+              disabled={bet < 10 || stars < bet}
               onClick={startRun}
               className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#1D6FE2] px-4 py-3 text-sm font-extrabold text-white shadow-md transition hover:bg-[#1558BD] active:scale-[0.98] disabled:bg-[#9FB5CE]"
             >
               <ArrowRight className="h-4 w-4" />
               <span className="tabular-nums">
-                {phase === 'idle' ? `Начать игру · ${bet} ★` : `Сыграть ещё · ${bet} ★`}
+                {phase === 'idle'
+                  ? `Начать игру · ${Math.max(10, bet || 0)} ★`
+                  : `Сыграть ещё · ${Math.max(10, bet || 0)} ★`}
               </span>
             </button>
           )}

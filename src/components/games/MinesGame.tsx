@@ -49,8 +49,8 @@ export const MinesGame: React.FC<MinesGameProps> = ({
   const currentWin = Math.round(bet * multiplier);
 
   const startRound = () => {
-    if (stars < bet) {
-      setStatusMessage('Недостаточно звёзд для ставки');
+    if (bet < 10 || stars < bet) {
+      setStatusMessage(bet < 10 ? 'Минимальная ставка — 10 ★' : 'Недостаточно звёзд для ставки');
       return;
     }
     const board = generateMinesBoard(TOTAL_CELLS, minesCount);
@@ -173,8 +173,22 @@ export const MinesGame: React.FC<MinesGameProps> = ({
         <p className="text-center text-xs font-semibold text-[#3C5C84]">{statusMessage}</p>
 
         <div className="flex flex-col gap-3 rounded-2xl border border-[#D4E3FA] bg-white p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-bold text-[#0B2342]">Ставка (★)</span>
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-[#0B2342]">Ставка (от 10 ★)</span>
+              <input
+                type="number"
+                min={10}
+                disabled={phase === 'playing'}
+                value={bet || ''}
+                onChange={(e) => setBet(Math.max(0, Math.round(Number(e.target.value) || 0)))}
+                onBlur={() => {
+                  if (bet < 10) setBet(10);
+                }}
+                aria-label="Своя ставка в звёздах"
+                className="w-24 rounded-lg border border-[#C6DDFB] bg-[#F6FAFF] px-2.5 py-1 text-right text-xs font-extrabold text-[#0B2342] tabular-nums outline-none focus:border-[#1D6FE2]"
+              />
+            </div>
             <div className="flex flex-wrap gap-1.5">
               {BET_OPTIONS.map((amount) => (
                 <button
@@ -232,12 +246,12 @@ export const MinesGame: React.FC<MinesGameProps> = ({
           ) : (
             <button
               type="button"
-              disabled={stars < bet}
+              disabled={bet < 10 || stars < bet}
               onClick={startRound}
               className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#1D6FE2] px-4 py-3 text-sm font-extrabold text-white shadow-md transition hover:bg-[#1558BD] active:scale-[0.98] disabled:bg-[#9FB5CE]"
             >
               <span>{phase === 'idle' ? 'Начать игру' : 'Сыграть ещё'}</span>
-              <span className="tabular-nums">· {bet} ★</span>
+              <span className="tabular-nums">· {Math.max(10, bet || 0)} ★</span>
             </button>
           )}
         </div>

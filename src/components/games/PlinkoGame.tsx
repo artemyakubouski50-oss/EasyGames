@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CircleDot } from 'lucide-react';
 import { PLINKO_SLOTS, computePlinkoPayout, formatStars } from '../../game/rules';
 import { playClickSound, playLoseSound, playWinSound } from '../../utils/audio';
@@ -17,7 +17,7 @@ const BET_OPTIONS = [10, 25, 50, 100, 250];
 const ROWS = 8;
 
 interface ActiveBall {
-  path: number[]; // -1 or +1 at each row
+  path: number[];
   step: number;
   progress: number;
   bet: number;
@@ -34,200 +34,133 @@ export const PlinkoGame: React.FC<PlinkoGameProps> = ({
   const [bet, setBet] = useState(50);
   const [lastResult, setLastResult] = useState('Брось шарик — поймай крайний слот ×3.5');
   const [activeSlot, setActiveSlot] = useState<number | null>(null);
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const ballsRef = useRef<ActiveBall[]>([]);
   const rafRef = useRef<number | null>(null);
+  const onApplyRef = useRef(onApplyResult);
+  const soundRef = useRef(soundEnabled);
 
   useEffect(() => {
-    const drawFrame = () => {
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
+    onApplyRef.current = onApplyResult;
+  }, [onApplyResult]);
 
-      const w = canvas.width;
-      const h = canvas.height;
-      ctx.clearRect(0, 0, w, h);
+  useEffect(() => {
+    soundRef.current = soundEnabled;
+  }, [soundEnabled]);
 
-      const bg = ctx.createLinearGradient(0, 0, 0, h);
-      bg.addColorStop(0, '#0D2F68');
-      bg.addColorStop(1, '#1D6FE2');
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, w, h);
+  const drawFrame = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
 
-      const topY = 34;
-      const rowGap = 24;
-      const colGap = 36;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
 
-      // Pegs
-      for (let r = 0; r < ROWS; r++) {
-        const count = r + 2;
-        const rowWidth = (count - 1) * colGap;
-        const startX = w / 2 - rowWidth / 2;
-        for (let c = 0; c < count; c++) {
-          const px = startX + c * colGap;
-          const py = topY + r * rowGap;
-          ctx.fillStyle = 'rgba(224,242,254,0.95)';
-          ctx.beginPath();
-          ctx.arc(px, py, 4.2, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#0D2F68');
+    bg.addColorStop(1, '#1D6FE2');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
 
-      // Advance balls
-      const remaining: ActiveBall[] = [];
-      for (const ball of ballsRef.current) {
-        ball.progress += 0.085;
-        if (ball.progress >= 1) {
-          ball.progress = 0;
-          ball.step += 1;
-        }
-        if (ball.step >= ROWS) {
-          const { multiplier, payout } = computePlinkoPayout(ball.bet, ball.finalSlot);
-          setActiveSlot(ball.finalSlot);
-          onApplyResult('Плинко', payout, `Слот ${multiplier}×`);
-          setLastResult(`Выпал слот ×${multiplier}: +${formatStars(payout)} ★`);
-          if (payout >= ball.bet) {
-            playWinSound(soundEnabled);
-            triggerHaptic('success');
-          } else {
-            playLoseSound(soundEnabled);
-          }
-          continue;
-        }
+    const topY = 34;
+    const rowGap = 24;
+    const colGap = 36;
 
-        // Compute smooth position
-        let posOffset = 0;
-        for (let i = 0; i < ball.step; i++) posOffset += ball.path[i] * 0.5;
-        const nextOffset = posOffset + ball.path[ball.step] * 0.5;
-        const bx = w / 2 + (posOffset + (nextOffset - posOffset) * ball.progress) * colGap;
-        const by = topY + (ball.step + ball.progress) * rowGap - Math.sin(ball.progress * Math.PI) * 5;
-
-        ctx.fillStyle = '#FDE047';
-        ctx.shadowColor = '#FDE047';
-        ctx.shadowBlur = 10;
+    for (let r = 0; r < ROWS; r++) {
+      const count = r + 2;
+      const rowWidth = (count - 1) * colGap;
+      const startX = w / 2 - rowWidth / 2;
+      for (let c = 0; c < count; c++) {
+        const px = startX + c * colGap;
+        const py = topY + r * rowGap;
+        ctx.fillStyle = 'rgba(224,242,254,0.95)';
         ctx.beginPath();
-        ctx.arc(bx, by, 7, 0, Math.PI * 2);
+        ctx.arc(px, py, 4.2, 0, Math.PI * 2);
         ctx.fill();
-        ctx.shadowBlur = 0;
+      }
+    }
 
-        remaining.push(ball);
+    const remaining: ActiveBall[] = [];
+    for (const ball of ballsRef.current) {
+      ball.progress += 0.085;
+      if (ball.progress >= 1) {
+        ball.progress = 0;
+        ball.step += 1;
+      }
+      if (ball.step >= ROWS) {
+        const { multiplier, payout } = computePlinkoPayout(ball.bet, ball.finalSlot);
+        setActiveSlot(ball.finalSlot);
+        onApplyRef.current('Плинко', payout, `Слот ${multiplier}×`);
+        setLastResult(`Выпал слот ×${multiplier}: +${formatStars(payout)} ★`);
+        if (payout >= ball.bet) {
+          playWinSound(soundRef.current);
+          triggerHaptic('success');
+        } else {
+          playLoseSound(soundRef.current);
+        }
+        continue;
       }
 
-      ballsRef.current = remaining;
-      if (remaining.length > 0) {
-        rafRef.current = requestAnimationFrame(drawFrame);
-      } else {
-        rafRef.current = null;
-      }
-    };
+      let posOffset = 0;
+      for (let i = 0; i < ball.step; i++) posOffset += ball.path[i] * 0.5;
+      const nextOffset = posOffset + ball.path[ball.step] * 0.5;
+      const bx = w / 2 + (posOffset + (nextOffset - posOffset) * ball.progress) * colGap;
+      const by = topY + (ball.step + ball.progress) * rowGap - Math.sin(ball.progress * Math.PI) * 5;
 
+      ctx.fillStyle = '#FDE047';
+      ctx.shadowColor = '#FDE047';
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.arc(bx, by, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+
+      remaining.push(ball);
+    }
+
+    ballsRef.current = remaining;
+    if (remaining.length > 0) {
+      rafRef.current = requestAnimationFrame(drawFrame);
+    } else {
+      rafRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
     drawFrame();
-
     return () => {
       if (rafRef.current) {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
       }
     };
-  }, [onApplyResult, soundEnabled]);
+  }, [drawFrame]);
 
   const dropBall = () => {
-    if (stars < bet) {
-      setLastResult('Недостаточно звёзд для броска');
+    if (bet < 10 || stars < bet) {
+      setLastResult(bet < 10 ? 'Минимальная ставка — 10 ★' : 'Недостаточно звёзд для броска');
       return;
     }
+    const wager = Math.round(bet);
     const path = Array.from({ length: ROWS }, () => (Math.random() < 0.5 ? -1 : 1));
     const rightMoves = path.filter((d) => d === 1).length;
-    onApplyResult('Плинко', -bet, `Бросок ${bet} ★`);
-    playClickSound(soundEnabled);
+    onApplyRef.current('Плинко', -wager, `Бросок ${wager} ★`);
+    playClickSound(soundRef.current);
     triggerHaptic('light');
 
     ballsRef.current.push({
       path,
       step: 0,
       progress: 0,
-      bet,
+      bet: wager,
       finalSlot: rightMoves,
     });
 
     if (!rafRef.current) {
-      const animate = () => {
-        const canvas = canvasRef.current;
-        if (!canvas) return;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-
-        const w = canvas.width;
-        const h = canvas.height;
-        const bg = ctx.createLinearGradient(0, 0, 0, h);
-        bg.addColorStop(0, '#0D2F68');
-        bg.addColorStop(1, '#1D6FE2');
-        ctx.fillStyle = bg;
-        ctx.fillRect(0, 0, w, h);
-
-        const topY = 34;
-        const rowGap = 24;
-        const colGap = 36;
-
-        for (let r = 0; r < ROWS; r++) {
-          const count = r + 2;
-          const rowWidth = (count - 1) * colGap;
-          const startX = w / 2 - rowWidth / 2;
-          for (let c = 0; c < count; c++) {
-            const px = startX + c * colGap;
-            const py = topY + r * rowGap;
-            ctx.fillStyle = 'rgba(224,242,254,0.95)';
-            ctx.beginPath();
-            ctx.arc(px, py, 4.2, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-
-        const remaining: ActiveBall[] = [];
-        for (const ball of ballsRef.current) {
-          ball.progress += 0.085;
-          if (ball.progress >= 1) {
-            ball.progress = 0;
-            ball.step += 1;
-          }
-          if (ball.step >= ROWS) {
-            const { multiplier, payout } = computePlinkoPayout(ball.bet, ball.finalSlot);
-            setActiveSlot(ball.finalSlot);
-            onApplyResult('Плинко', payout, `Слот ${multiplier}×`);
-            setLastResult(`Выпал слот ×${multiplier}: +${formatStars(payout)} ★`);
-            if (payout >= ball.bet) {
-              playWinSound(soundEnabled);
-              triggerHaptic('success');
-            } else {
-              playLoseSound(soundEnabled);
-            }
-            continue;
-          }
-          let posOffset = 0;
-          for (let i = 0; i < ball.step; i++) posOffset += ball.path[i] * 0.5;
-          const nextOffset = posOffset + ball.path[ball.step] * 0.5;
-          const bx = w / 2 + (posOffset + (nextOffset - posOffset) * ball.progress) * colGap;
-          const by = topY + (ball.step + ball.progress) * rowGap - Math.sin(ball.progress * Math.PI) * 5;
-
-          ctx.fillStyle = '#FDE047';
-          ctx.shadowColor = '#FDE047';
-          ctx.shadowBlur = 10;
-          ctx.beginPath();
-          ctx.arc(bx, by, 7, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.shadowBlur = 0;
-          remaining.push(ball);
-        }
-
-        ballsRef.current = remaining;
-        if (remaining.length > 0) {
-          rafRef.current = requestAnimationFrame(animate);
-        } else {
-          rafRef.current = null;
-        }
-      };
-      rafRef.current = requestAnimationFrame(animate);
+      rafRef.current = requestAnimationFrame(drawFrame);
     }
   };
 
@@ -272,8 +205,21 @@ export const PlinkoGame: React.FC<PlinkoGameProps> = ({
         <p className="text-center text-xs font-semibold text-[#3C5C84]">{lastResult}</p>
 
         <div className="flex flex-col gap-3 rounded-2xl border border-[#D4E3FA] bg-white p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-bold text-[#0B2342]">Ставка (★)</span>
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-[#0B2342]">Ставка (от 10 ★)</span>
+              <input
+                type="number"
+                min={10}
+                value={bet || ''}
+                onChange={(e) => setBet(Math.max(0, Math.round(Number(e.target.value) || 0)))}
+                onBlur={() => {
+                  if (bet < 10) setBet(10);
+                }}
+                aria-label="Своя ставка в звёздах"
+                className="w-24 rounded-lg border border-[#C6DDFB] bg-[#F6FAFF] px-2.5 py-1 text-right text-xs font-extrabold text-[#0B2342] tabular-nums outline-none focus:border-[#1D6FE2]"
+              />
+            </div>
             <div className="flex flex-wrap gap-1.5">
               {BET_OPTIONS.map((amount) => (
                 <button
@@ -292,12 +238,12 @@ export const PlinkoGame: React.FC<PlinkoGameProps> = ({
 
           <button
             type="button"
-            disabled={stars < bet}
+            disabled={bet < 10 || stars < bet}
             onClick={dropBall}
             className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#1D6FE2] px-4 py-3 text-sm font-extrabold text-white shadow-md transition hover:bg-[#1558BD] active:scale-[0.98] disabled:bg-[#9FB5CE]"
           >
             <CircleDot className="h-4 w-4" />
-            <span className="tabular-nums">Бросить шарик · {bet} ★</span>
+            <span className="tabular-nums">Бросить шарик · {Math.max(10, bet || 0)} ★</span>
           </button>
         </div>
       </div>

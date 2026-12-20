@@ -33,7 +33,7 @@ export const TowerGame: React.FC<TowerGameProps> = ({
   const multiplier = calculateTowerMultiplier(currentRow);
 
   const start = () => {
-    if (stars < bet) return;
+    if (bet < 10 || stars < bet) return;
     // Lower win probability: rows 0-1 have 1 trap, higher rows (2-4) can have 2 traps
     const traps = Array.from({ length: ROWS }, (_, r) => {
       const trapCount = r >= 2 && Math.random() < 0.45 ? 2 : 1;
@@ -100,7 +100,7 @@ export const TowerGame: React.FC<TowerGameProps> = ({
   return (
     <GameModalShell
       title="Башня"
-      subtitle="5 этажей до ×2.18"
+      subtitle="5 этажей до ×2.79"
       stars={stars}
       soundEnabled={soundEnabled}
       onToggleSound={onToggleSound}
@@ -159,8 +159,22 @@ export const TowerGame: React.FC<TowerGameProps> = ({
         <p className="text-center text-xs font-semibold text-[#3C5C84]">{message}</p>
 
         <div className="flex flex-col gap-3 rounded-2xl border border-[#D4E3FA] bg-white p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-bold text-[#0B2342]">Ставка (★)</span>
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-[#0B2342]">Ставка (от 10 ★)</span>
+              <input
+                type="number"
+                min={10}
+                disabled={phase === 'playing'}
+                value={bet || ''}
+                onChange={(e) => setBet(Math.max(0, Math.round(Number(e.target.value) || 0)))}
+                onBlur={() => {
+                  if (bet < 10) setBet(10);
+                }}
+                aria-label="Своя ставка в звёздах"
+                className="w-24 rounded-lg border border-[#C6DDFB] bg-[#F6FAFF] px-2.5 py-1 text-right text-xs font-extrabold text-[#0B2342] tabular-nums outline-none focus:border-[#1D6FE2]"
+              />
+            </div>
             <div className="flex flex-wrap gap-1.5">
               {BET_OPTIONS.map((amount) => (
                 <button
@@ -195,12 +209,14 @@ export const TowerGame: React.FC<TowerGameProps> = ({
           ) : (
             <button
               type="button"
-              disabled={stars < bet}
+              disabled={bet < 10 || stars < bet}
               onClick={start}
               className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#1D6FE2] px-4 py-3 text-sm font-extrabold text-white shadow-md hover:bg-[#1558BD] disabled:bg-[#9FB5CE]"
             >
               <span className="tabular-nums">
-                {phase === 'idle' ? `Начать подъём · ${bet} ★` : `Сыграть ещё · ${bet} ★`}
+                {phase === 'idle'
+                  ? `Начать подъём · ${Math.max(10, bet || 0)} ★`
+                  : `Сыграть ещё · ${Math.max(10, bet || 0)} ★`}
               </span>
             </button>
           )}

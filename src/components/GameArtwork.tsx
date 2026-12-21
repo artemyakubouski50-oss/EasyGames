@@ -10,21 +10,68 @@ import {
   Snowflake,
   Sparkles,
   Star,
-  TreePine,
   Trophy,
   Watch,
 } from 'lucide-react';
+import { resolveGiftImage } from '../data/catalog';
 import type { GameId, GiftIconName, GiftPrize } from '../types/game';
 
 export function GiftEmojiBadge({
   emoji,
   icon,
+  image,
+  prizeId,
+  alt,
   size = 'md',
 }: {
   emoji?: string;
   icon?: GiftIconName;
+  image?: string;
+  prizeId?: string;
+  alt?: string;
   size?: 'sm' | 'md' | 'lg' | 'xl';
 }) {
+  const resolvedImage = resolveGiftImage({ id: prizeId, icon, image });
+  const imgSizeClass =
+    size === 'xl'
+      ? 'h-24 w-24 rounded-2xl'
+      : size === 'lg'
+        ? 'h-14 w-14 rounded-xl'
+        : size === 'sm'
+          ? 'h-8 w-8 rounded-lg'
+          : 'h-11 w-11 rounded-xl';
+
+  if (resolvedImage) {
+    return (
+      <img
+        src={resolvedImage}
+        alt={alt || 'Подарок'}
+        loading="lazy"
+        className={`${imgSizeClass} shrink-0 border border-white/80 object-cover shadow-[0_6px_14px_-6px_rgba(11,35,66,0.35)]`}
+      />
+    );
+  }
+
+  // Cash-only prize badge (styled RUB coin instead of emoji)
+  if (emoji === '₽' || emoji === '★' || prizeId?.startsWith('sv-') || prizeId?.startsWith('d-')) {
+    const coinSize =
+      size === 'xl'
+        ? 'h-20 w-20 text-3xl'
+        : size === 'lg'
+          ? 'h-12 w-12 text-xl'
+          : size === 'sm'
+            ? 'h-8 w-8 text-xs'
+            : 'h-10 w-10 text-base';
+    return (
+      <span
+        className={`inline-flex ${coinSize} shrink-0 items-center justify-center rounded-full border border-[#93C5FD] bg-gradient-to-br from-[#EFF6FF] to-[#BFDBFE] font-display font-extrabold text-[#1558BD] shadow-inner`}
+        aria-hidden="true"
+      >
+        {prizeId === 'd-0' ? '0' : '₽'}
+      </span>
+    );
+  }
+
   const sizeClass =
     size === 'xl'
       ? 'text-5xl leading-none'
@@ -76,8 +123,6 @@ export function GiftIcon({
     case 'ring':
     case 'shard':
       return <Diamond className={className} />;
-    case 'tree':
-      return <TreePine className={className} />;
     case 'bell':
       return <Bell className={className} />;
     default:

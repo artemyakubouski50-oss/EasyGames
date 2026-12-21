@@ -1,12 +1,13 @@
 import type { CaseConfig, GiftPrize, MarketRates, PlayerState } from '../types/game';
 
 export const DAILY_CASE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
-export const MIN_BET_STARS = 10;
+export const MIN_BET_RUB = 10;
+export const MIN_DEPOSIT_RUB = 50;
+export const TREASURY_TON_ADDRESS = 'UQBSWPH6iPhsB7A67czIBlBOCqyeoYgJFOHyTnPLT2zSTxyN';
 
 export const DEFAULT_MARKET_RATES: MarketRates = {
-  starsRubRate: 1.8,
-  tonRubRate: 340,
-  tonUsdRate: 3.6,
+  tonRubRate: 320,
+  tonUsdRate: 3.4,
   updatedAt: Date.now(),
   source: 'fallback',
   giftTrends: {},
@@ -16,35 +17,80 @@ export function padTwo(value: number): string {
   return String(Math.max(0, Math.floor(value))).padStart(2, '0');
 }
 
-export function formatStars(value: number): string {
-  return Math.round(value).toLocaleString('ru-RU');
-}
-
-export function starsToRub(stars: number, starsRubRate: number = DEFAULT_MARKET_RATES.starsRubRate): number {
-  return Math.round(stars * starsRubRate * 100) / 100;
+export function round2(value: number): number {
+  return Math.round(value * 100) / 100;
 }
 
 export function formatRub(rub: number): string {
-  const rounded = rub >= 100 ? Math.round(rub) : Math.round(rub * 10) / 10;
+  const safe = Number.isFinite(rub) ? rub : 0;
+  const rounded = Math.abs(safe) >= 100 || Number.isInteger(safe) ? Math.round(safe) : Math.round(safe * 10) / 10;
   return `${rounded.toLocaleString('ru-RU')} ₽`;
 }
 
-export function starsToTon(
-  stars: number,
-  rates: Pick<MarketRates, 'starsRubRate' | 'tonRubRate'> = DEFAULT_MARKET_RATES
-): number {
-  if (!rates.tonRubRate || rates.tonRubRate <= 0) return 0;
-  const rub = stars * rates.starsRubRate;
-  return Math.round((rub / rates.tonRubRate) * 1000) / 1000;
+export function rubToTon(rub: number, tonRubRate: number = DEFAULT_MARKET_RATES.tonRubRate): number {
+  if (!Number.isFinite(tonRubRate) || tonRubRate <= 0) return 0;
+  return Math.round((Math.max(0, rub) / tonRubRate) * 1000) / 1000;
+}
+
+export function formatTon(ton: number): string {
+  const safe = Number.isFinite(ton) ? ton : 0;
+  const decimals = safe > 0 && safe < 0.1 ? 3 : 2;
+  return `${safe.toFixed(decimals)} TON`;
+}
+
+export function formatRubTonPair(rub: number, tonRubRate: number = DEFAULT_MARKET_RATES.tonRubRate): string {
+  return `${formatRub(rub)} · ${formatTon(rubToTon(rub, tonRubRate))}`;
 }
 
 export function formatMultiplier(value: number): string {
   return `${value.toFixed(2)}×`;
 }
 
-export function clampBet(raw: number, fallback: number = MIN_BET_STARS): number {
+export function clampBet(raw: number, fallback: number = MIN_BET_RUB): number {
   if (!Number.isFinite(raw)) return fallback;
-  return Math.max(MIN_BET_STARS, Math.round(raw));
+  return Math.max(MIN_BET_RUB, Math.round(raw));
+}
+
+export function isValidTonAddress(raw: string): boolean {
+  const trimmed = raw.trim();
+  return /^(UQ|EQ|kQ|0Q)[A-Za-z0-9_-]{46}$/.test(trimmed) || /^-?\d+:[a-fA-F0-9]{64}$/.test(trimmed);
+}
+
+// Moscow-time (UTC+3) Sunday cashback countdown
+export function getSundayCashbackCountdown(nowMs: number = Date.now()): {
+  isSunday: boolean;
+  msUntilNextSunday: number;
+  label: string;
+} {
+  const mskOffset = 3 * 60 * 60 * 1000;
+  const mskDate = new Date(nowMs + mskOffset);
+  const day = mskDate.getUTCDay();
+  if (day === 0) {
+    return {
+      isSunday: true,
+      msUntilNextSunday: 0,
+      label: 'Сегодня воскресенье — доступно!',
+    };
+  }
+  const daysToNext = 7 - day;
+  const nextSundayUtcMs = Date.UTC(
+    mskDate.getUTCFullYear(),
+    mskDate.getUTCMonth(),
+    mskDate.getUTCDate() + daysToNext,
+    0,
+    0,
+    0,
+    0
+  ) - mskOffset;
+  const remaining = Math.max(0, nextSundayUtcMs - nowMs);
+  const totalHours = Math.floor(remaining / 3600000);
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  return {
+    isSunday: false,
+    msUntilNextSunday: remaining,
+    label: days > 0 ? `До воскресенья: ${days} дн. ${hours} ч.` : `До воскресенья: ${hours} ч.`,
+  };
 }
 
 // Mines multiplier
@@ -98,7 +144,6 @@ export function computePlinkoPayout(bet: number, slotIndex: number): { multiplie
 
 export type SlotSymbol = 'star' | 'gift' | 'snowflake' | 'diamond' | 'bell' | 'tree';
 
-// Slightly boosted MineSlot payouts so wins feel fair and lively
 export function computeSlotPayout(bet: number, row: [SlotSymbol, SlotSymbol, SlotSymbol]): {
   multiplier: number;
   payout: number;
@@ -133,7 +178,7 @@ export function computeSlotPayout(bet: number, row: [SlotSymbol, SlotSymbol, Slo
   return { multiplier: 0, payout: 0, label: 'Попробуйте ещё раз' };
 }
 
-// Башня: max multiplier raised to ×2.79 as requested
+// Башня: max multiplier ×2.79
 export const TOWER_MULTIPLIERS = [1.22, 1.48, 1.82, 2.24, 2.79] as const;
 
 export function calculateTowerMultiplier(stepsCleared: number): number {
@@ -142,7 +187,7 @@ export function calculateTowerMultiplier(stepsCleared: number): number {
   return TOWER_MULTIPLIERS[idx];
 }
 
-// Chicken Road-style horizontal game: Дорога подарков (rebalanced so it doesn't lose every time)
+// Дорога подарков (Chicken Road style)
 export type RoadDifficulty = 'easy' | 'medium' | 'hard';
 
 export const GIFT_ROAD_LANES: Record<RoadDifficulty, readonly number[]> = {
@@ -209,18 +254,18 @@ export function applyHistory(
   detail: string,
   nowMs: number = Date.now()
 ): PlayerState {
-  const nextStars = Math.max(0, Math.round(state.stars + delta));
+  const nextBal = Math.max(0, round2(state.balanceRub + delta));
   const entry = {
     id: `${nowMs}-${Math.random().toString(36).slice(2, 7)}`,
     gameTitle,
-    delta: Math.round(delta),
+    delta: round2(delta),
     detail,
     timestamp: nowMs,
   };
   return {
     ...state,
-    stars: nextStars,
-    totalWon: delta > 0 ? state.totalWon + Math.round(delta) : state.totalWon,
+    balanceRub: nextBal,
+    totalWon: delta > 0 ? round2(state.totalWon + delta) : state.totalWon,
     history: [entry, ...state.history].slice(0, 25),
   };
 }

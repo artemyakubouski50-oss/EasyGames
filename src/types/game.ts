@@ -1,4 +1,4 @@
-export type NavTab = 'home' | 'cases' | 'leaders' | 'profile';
+export type TabId = 'home' | 'cases' | 'leaders' | 'profile';
 
 export type GameId =
   | 'upgrader'
@@ -10,62 +10,55 @@ export type GameId =
   | 'tower'
   | 'giftroad';
 
-export interface GameCatalogItem {
-  id: GameId;
-  title: string;
-  subtitle: string;
-  section: 'top' | 'fast';
-  image?: string;
-  badge?: string;
-  accentFrom: string;
-  accentTo: string;
-}
+export type GiftRarity = 'common' | 'rare' | 'epic' | 'legendary';
 
 export type GiftIconName =
   | 'heart'
   | 'bear'
+  | 'gift'
   | 'rose'
   | 'cake'
   | 'bouquet'
   | 'rocket'
+  | 'champagne'
   | 'trophy'
   | 'ring'
   | 'diamond'
-  | 'gift'
+  | 'shard'
+  | 'peach'
+  | 'signet'
+  | 'watch'
+  | 'cap'
+  | 'pepe'
   | 'star'
   | 'crown'
-  | 'pepe'
-  | 'cap'
-  | 'watch'
-  | 'peach'
-  | 'shard'
-  | 'champagne'
   | 'snowflake'
   | 'bell'
-  | 'tree'
-  | 'skate';
+  | 'candy';
 
 export interface GiftPrize {
   id: string;
   name: string;
-  rarity: 'common' | 'rare' | 'epic' | 'legendary';
-  starsValue: number;
+  rarity: GiftRarity;
+  priceRub: number;
   icon: GiftIconName;
   emoji: string;
+  image?: string;
   weight: number;
+  isCashOnly?: boolean;
   isNft?: boolean;
-  isStarsOnly?: boolean;
-  category?: 'telegram' | 'nft' | 'stars';
+  category?: 'tg' | 'nft' | 'cash';
 }
 
 export interface OwnedGift {
   uid: string;
   prizeId: string;
   name: string;
-  rarity: GiftPrize['rarity'];
-  starsValue: number;
+  rarity: GiftRarity;
+  priceRub: number;
   icon: GiftIconName;
   emoji: string;
+  image?: string;
   isNft?: boolean;
   obtainedAt: number;
 }
@@ -74,21 +67,75 @@ export interface CaseConfig {
   id: string;
   name: string;
   subtitle: string;
-  price: number; // 0 = free daily
+  tag: string;
+  priceRub: number;
   isDaily?: boolean;
-  tag?: string;
   accentFrom: string;
   accentTo: string;
   prizes: GiftPrize[];
 }
 
-export interface MarketRates {
-  starsRubRate: number;
-  tonRubRate: number;
-  tonUsdRate: number;
-  updatedAt: number;
-  source: 'live' | 'fallback';
-  giftTrends: Record<string, number>; // % 24h drift for live tracking feel
+export interface HistoryEntry {
+  id: string;
+  gameTitle: string;
+  delta: number; // RUB delta
+  detail: string;
+  timestamp: number;
+}
+
+export interface TelegramUserSummary {
+  id?: number;
+  firstName: string;
+  username?: string;
+  walletLabel: string;
+}
+
+export interface CashbackSundayInfo {
+  isSunday: boolean;
+  claimedThisSunday: boolean;
+  canClaim: boolean;
+  msUntilNextSunday: number;
+  nextSundayMs: number;
+}
+
+export interface PaymentItem {
+  payload: string;
+  telegramId?: number;
+  method: 'ton';
+  rubAmount: number;
+  tonAmount: number;
+  comment: string;
+  senderWallet?: string;
+  status: 'pending' | 'paid' | 'credited' | 'cancelled';
+  txHash?: string;
+  createdAt: number;
+  paidAt?: number;
+  creditedAt?: number;
+}
+
+export interface PlayerState {
+  balanceRub: number;
+  totalWon: number;
+  totalWagered: number;
+  totalLost: number;
+  totalDeposited: number;
+  totalDepositedTon: number;
+  rakebackAccrued: number;
+  cashbackAccrued: number;
+  cashbackSunday: CashbackSundayInfo;
+  tonWallet: string;
+  gamesPlayed: number;
+  casesOpened: number;
+  inventory: OwnedGift[];
+  history: HistoryEntry[];
+  channelSubscribed: boolean;
+  channelRewardClaimed: boolean;
+  lastDailyCaseAt: number | null;
+  soundEnabled: boolean;
+  banned: boolean;
+  banReason?: string;
+  isAdmin: boolean;
+  user: TelegramUserSummary;
 }
 
 export interface LeaderboardEntry {
@@ -97,60 +144,17 @@ export interface LeaderboardEntry {
   displayName: string;
   handle: string;
   avatarInitial: string;
-  stars: number;
+  balanceRub: number;
   totalWon: number;
   gamesPlayed: number;
   updatedAt: number;
-  isCurrentUser?: boolean;
+  isCurrentUser: boolean;
 }
 
-export interface PaymentItem {
-  payload: string;
-  telegramId?: number;
-  method: 'stars' | 'ton';
-  amount: number;
-  tonAmount?: number;
-  rubAmount?: number;
-  comment?: string;
-  status: 'pending' | 'paid' | 'credited' | 'cancelled';
-  createdAt: number;
-  paidAt?: number;
-  creditedAt?: number;
-}
-
-export interface HistoryEntry {
-  id: string;
-  gameTitle: string;
-  delta: number;
-  detail: string;
-  timestamp: number;
-}
-
-export interface TelegramUserInfo {
-  id?: number;
-  firstName: string;
-  username?: string;
-  walletLabel: string;
-}
-
-export interface PlayerState {
-  stars: number;
-  totalWon: number;
-  totalWagered: number;
-  totalLost: number;
-  totalDeposited: number;
-  rakebackAccrued: number;
-  cashbackAccrued: number;
-  gamesPlayed: number;
-  casesOpened: number;
-  inventory: OwnedGift[];
-  channelSubscribed: boolean;
-  channelRewardClaimed: boolean;
-  lastDailyCaseAt: number | null;
-  history: HistoryEntry[];
-  soundEnabled: boolean;
-  banned?: boolean;
-  banReason?: string | null;
-  isAdmin?: boolean;
-  user: TelegramUserInfo;
+export interface MarketRates {
+  tonRubRate: number;
+  tonUsdRate: number;
+  updatedAt: number;
+  source: 'live' | 'fallback';
+  giftTrends: Record<string, number>;
 }

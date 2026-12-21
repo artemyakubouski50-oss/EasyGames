@@ -10,10 +10,11 @@ import {
   addAdminLog,
   buildLeaderboard,
   cleanupOldPendingPayments,
-  creditUserDeposit,
+  creditTonDeposit,
   flushDbNow,
-  getBotUser,
   getDb,
+  getSundayCashbackInfo,
+  isValidTonAddress,
   pushHistory,
   round2,
   scheduleSave,
@@ -32,7 +33,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
 
-// Read secrets strictly from environment variables (never hardcode tokens or private addresses).
+// Public receiving TON wallet (Tonkeeper payout/deposit address)
+const DEFAULT_TON_ADDRESS = 'UQBSWPH6iPhsB7A67czIBlBOCqyeoYgJFOHyTnPLT2zSTxyN';
+
+// Read secrets strictly from environment variables (never hardcode tokens or private keys).
 function getBotToken(): string | null {
   const raw = process.env.TELEGRAM_BOT_TOKEN?.trim();
   return raw && raw.length > 10 ? raw : null;
@@ -40,17 +44,23 @@ function getBotToken(): string | null {
 
 function getChannelUsername(): string {
   const raw = (process.env.TELEGRAM_CHANNEL_USERNAME || '@NewsEasyGames').trim();
-  return raw.startsWith('@') ? raw : `@${raw}`;
+  const stripped = raw
+    .replace(/^https?:\/\/(www\.)?(t\.me|telegram\.me)\//i, '')
+    .replace(/^(t\.me|telegram\.me)\//i, '')
+    .replace(/\/.*$/, '')
+    .replace(/^@+/, '')
+    .trim();
+  return `@${stripped || 'NewsEasyGames'}`;
 }
 
-function getTonAddress(): string | null {
+function getTonAddress(): string {
   const raw = process.env.TON_DEPOSIT_ADDRESS?.trim();
-  return raw && raw.length >= 20 ? raw : null;
+  return raw && isValidTonAddress(raw) ? raw : DEFAULT_TON_ADDRESS;
 }
 
-function getBaseStarsRubRate(): number {
-  const raw = Number(process.env.STARS_RUB_RATE || '1.8');
-  return Number.isFinite(raw) && raw > 0.1 && raw < 100 ? raw : 1.8;
+function getToncenterApiKey(): string | null {
+  const raw = process.env.TONCENTER_API_KEY?.trim();
+  return raw && raw.length > 6 ? raw : null;
 }
 
 async function telegramApi(method: string, payload: Record<string, unknown> = {}) {
@@ -77,7 +87,7 @@ function requireVerifiedUser(req: Request, res: Response): VerifiedTelegramUser 
   const user = getVerifiedUser(req);
   if (!user) {
     res.status(401).json({
-      error: 'Откройте EasyGames внутри Telegram-бота, чтобы подтвердить профиль.',
+      error: 'Откройте EasyGames внутри Telegram-бота @EasyGameesBot для автоматической привязки аккаунта.',
     });
     return null;
   }
@@ -95,52 +105,49 @@ function requireAdmin(req: Request, res: Response): VerifiedTelegramUser | null 
 }
 
 function serializeUserForClient(user: BotUserRecord) {
+  const sunday = getSundayCashbackInfo();
+  const cashbackClaimedThisSunday = user.lastCashbackClaimedSundayKey === sunday.currentSundayKey;
+
   return {
-    stars: user.stars,
-    totalWon: user.totalWon,
-    totalWagered: user.totalWagered,
-    totalLost: user.totalLost,
-    totalDeposited: user.totalDeposited,
+    balanceRub: round2(user.balanceRub),
+    totalWon: round2(user.totalWon),
+    totalWagered: round2(user.totalWagered),
+    totalLost: round2(user.totalLost),
+    totalDeposited: round2(user.totalDeposited),
+    totalDepositedTon: Math.round(user.totalDepositedTon * 10000) / 10000,
     rakebackAccrued: round2(user.rakebackAccrued),
     cashbackAccrued: round2(user.cashbackAccrued),
+    cashbackSunday: {
+      isSunday: sunday.isSunday,
+      claimedThisSunday: cashbackClaimedThisSunday,
+      canClaim: sunday.isSunday && !cashbackClaimedThisSunday && user.cashbackAccrued >= 1,
+      msUntilNextSunday: sunday.msUntilNextSunday,
+      nextSundayMs: sunday.nextSundayMs,
+    },
+    tonWallet: user.tonWallet || '',
     gamesPlayed: user.gamesPlayed,
     casesOpened: user.casesOpened,
     inventory: user.inventory,
-    history: user.history.slice(0, 30),
+    history: user.history,
     channelSubscribed: user.channelSubscribed,
     channelRewardClaimed: user.channelRewardClaimed,
     lastDailyCaseAt: user.lastDailyCaseAt,
     soundEnabled: user.soundEnabled,
     banned: user.banned,
-    banReason: user.banReason || null,
+    banReason: user.banReason,
     isAdmin: isAdminTelegramId(user.telegramId),
     user: {
       id: user.telegramId,
       firstName: user.firstName,
       username: user.username,
-      walletLabel: `TG-${String(user.telegramId).slice(-4)}`,
+      walletLabel: user.tonWallet
+        ? `${user.tonWallet.slice(0, 6)}...${user.tonWallet.slice(-4)}`
+        : `TG ID ${user.telegramId}`,
     },
   };
 }
 
-function applyWagerAccruals(user: BotUserRecord, wagerStars: number, payoutStars: number) {
-  const cleanWager = Math.max(0, Math.round(wagerStars));
-  const cleanPayout = Math.max(0, Math.round(payoutStars));
-  if (cleanWager > 0) {
-    user.totalWagered += cleanWager;
-    user.rakebackAccrued = round2(user.rakebackAccrued + cleanWager * RAKEBACK_RATE);
-  }
-  const netDelta = cleanPayout - cleanWager;
-  if (netDelta < 0) {
-    const loss = Math.abs(netDelta);
-    user.totalLost += loss;
-    user.cashbackAccrued = round2(user.cashbackAccrued + loss * CASHBACK_RATE);
-  }
-}
-
-// Live TON/RUB market rates cache (refreshed every 5 min)
-interface CachedRates {
-  starsRubRate: number;
+interface RatesCache {
   tonRubRate: number;
   tonUsdRate: number;
   updatedAt: number;
@@ -148,110 +155,168 @@ interface CachedRates {
   giftTrends: Record<string, number>;
 }
 
-const GIFT_IDS = [
-  'tg-heart',
-  'tg-bear',
-  'tg-gift',
-  'tg-rose',
-  'tg-cake',
-  'tg-bouquet',
-  'tg-rocket',
-  'tg-champagne',
-  'tg-trophy',
-  'tg-ring',
-  'tg-diamond',
-  'nft-shard',
-  'nft-peach',
-  'nft-signet',
-  'nft-watch',
-  'nft-cap',
-  'nft-pepe',
-];
+let ratesCache: RatesCache | null = null;
 
-let ratesCache: CachedRates | null = null;
-
-function buildGiftTrends(seed: number): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (let i = 0; i < GIFT_IDS.length; i++) {
-    const id = GIFT_IDS[i];
-    if (id.startsWith('tg-')) {
-      out[id] = 0;
-    } else {
-      const wave = Math.sin(seed / 300000 + i * 1.7);
-      out[id] = Math.round(wave * 6.5 * 10) / 10;
-    }
-  }
-  return out;
+function computeGiftTrends(seedMs: number): Record<string, number> {
+  const bucket = Math.floor(seedMs / (60 * 60 * 1000));
+  const ids = [
+    'tg-heart',
+    'tg-bear',
+    'tg-gift',
+    'tg-rose',
+    'tg-cake',
+    'tg-bouquet',
+    'tg-rocket',
+    'tg-champagne',
+    'tg-trophy',
+    'tg-ring',
+    'tg-diamond',
+    'nft-shard',
+    'nft-peach',
+    'nft-signet',
+    'nft-watch',
+    'nft-cap',
+    'nft-pepe',
+  ];
+  const trends: Record<string, number> = {};
+  ids.forEach((id, idx) => {
+    const wave = Math.sin(bucket * 0.7 + idx * 1.45) * 6;
+    trends[id] = id.startsWith('nft-') ? Math.round(wave * 10) / 10 : 0;
+  });
+  return trends;
 }
 
-async function fetchMarketRates(): Promise<CachedRates> {
+async function fetchMarketRates(): Promise<RatesCache> {
   const now = Date.now();
   if (ratesCache && now - ratesCache.updatedAt < 5 * 60 * 1000) {
     return ratesCache;
   }
 
-  const starsRubRate = getBaseStarsRubRate();
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4000);
+    const timer = setTimeout(() => controller.abort(), 5000);
     const resp = await fetch(
       'https://api.coingecko.com/api/v3/simple/price?ids=the-open-network&vs_currencies=rub,usd',
       { signal: controller.signal }
     );
     clearTimeout(timer);
+
     if (resp.ok) {
-      const data = (await resp.json()) as {
+      const json = (await resp.json()) as {
         'the-open-network'?: { rub?: number; usd?: number };
       };
-      const tonRub = Number(data?.['the-open-network']?.rub);
-      const tonUsd = Number(data?.['the-open-network']?.usd);
-      if (Number.isFinite(tonRub) && tonRub > 10 && Number.isFinite(tonUsd) && tonUsd > 0.1) {
+      const tonRub = json['the-open-network']?.rub;
+      const tonUsd = json['the-open-network']?.usd;
+      if (typeof tonRub === 'number' && tonRub > 10) {
         ratesCache = {
-          starsRubRate,
           tonRubRate: Math.round(tonRub * 100) / 100,
-          tonUsdRate: Math.round(tonUsd * 1000) / 1000,
+          tonUsdRate: typeof tonUsd === 'number' ? Math.round(tonUsd * 1000) / 1000 : 3.4,
           updatedAt: now,
           source: 'live',
-          giftTrends: buildGiftTrends(now),
+          giftTrends: computeGiftTrends(now),
         };
         return ratesCache;
       }
     }
   } catch {
-    // Fallback to last known or default rate
+    // Use fallback below
   }
 
   ratesCache = {
-    starsRubRate,
-    tonRubRate: ratesCache?.tonRubRate || 340,
-    tonUsdRate: ratesCache?.tonUsdRate || 3.6,
+    tonRubRate: ratesCache?.tonRubRate || 320,
+    tonUsdRate: ratesCache?.tonUsdRate || 3.4,
     updatedAt: now,
     source: 'fallback',
-    giftTrends: buildGiftTrends(now),
+    giftTrends: computeGiftTrends(now),
   };
   return ratesCache;
 }
 
+interface ToncenterTx {
+  transaction_id?: { hash?: string };
+  utime?: number;
+  in_msg?: {
+    source?: string;
+    value?: string;
+    message?: string;
+    msg_data?: { text?: string };
+  };
+}
+
+function decodeTxComment(tx: ToncenterTx): string {
+  const direct = tx.in_msg?.message;
+  if (typeof direct === 'string' && direct.trim()) return direct.trim();
+  const b64 = tx.in_msg?.msg_data?.text;
+  if (typeof b64 === 'string' && b64.trim()) {
+    try {
+      return Buffer.from(b64, 'base64').toString('utf8').trim();
+    } catch {
+      return '';
+    }
+  }
+  return '';
+}
+
+function normalizeTonAddr(addr?: string): string {
+  return (addr || '').trim().toLowerCase();
+}
+
 const DAILY_CASE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
-const CHANNEL_REWARD_STARS = 5;
-const MIN_BET_STARS = 10;
+const CHANNEL_REWARD_RUB = 10;
+const MIN_BET_RUB = 10;
+const MIN_DEPOSIT_RUB = 50;
 
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '512kb' }));
 
+  // Clean CORS middleware so static frontend (e.g. Vercel with VITE_API_URL) can talk to this backend
+  const allowedOrigins = (process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin) {
+      const allowAll = allowedOrigins.length === 0;
+      const isAllowed =
+        allowAll ||
+        allowedOrigins.includes(origin) ||
+        origin.endsWith('.vercel.app') ||
+        origin.includes('localhost');
+      if (isAllowed) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Telegram-Init-Data');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      }
+    }
+    if (req.method === 'OPTIONS') {
+      res.sendStatus(204);
+      return;
+    }
+    next();
+  });
+
   // Initialize DB file early
   getDb();
 
-  // Safe bot & platform status (never exposes secrets)
+  // Safe platform status (never exposes secrets)
   app.get('/api/bot/status', async (_req, res) => {
     const token = getBotToken();
     const channel = getChannelUsername();
-    const cryptoConfigured = Boolean(getTonAddress());
-    const starsRubRate = getBaseStarsRubRate();
+    const tonAddress = getTonAddress();
+    const rates = await fetchMarketRates();
 
     if (!token) {
-      res.json({ configured: false, channel, cryptoConfigured, starsRubRate });
+      res.json({
+        configured: false,
+        channel,
+        tonAddress,
+        tonRubRate: rates.tonRubRate,
+        cryptoConfigured: true,
+      });
       return;
     }
     try {
@@ -265,18 +330,31 @@ async function startServer() {
           username: me.result.username,
           firstName: me.result.first_name,
           channel,
-          cryptoConfigured,
-          starsRubRate,
+          tonAddress,
+          tonRubRate: rates.tonRubRate,
+          cryptoConfigured: true,
         });
         return;
       }
-      res.json({ configured: false, channel, cryptoConfigured, starsRubRate });
+      res.json({
+        configured: false,
+        channel,
+        tonAddress,
+        tonRubRate: rates.tonRubRate,
+        cryptoConfigured: true,
+      });
     } catch {
-      res.json({ configured: false, channel, cryptoConfigured, starsRubRate });
+      res.json({
+        configured: false,
+        channel,
+        tonAddress,
+        tonRubRate: rates.tonRubRate,
+        cryptoConfigured: true,
+      });
     }
   });
 
-  // Live TON/RUB/Stars rate & NFT gift drift tracker
+  // Live TON/RUB rate & NFT gift drift tracker
   app.get('/api/market/rates', async (_req, res) => {
     const rates = await fetchMarketRates();
     res.json(rates);
@@ -289,11 +367,15 @@ async function startServer() {
     res.json({ rows });
   });
 
-  // Load or register verified Telegram user profile
+  // Load or register verified Telegram user profile automatically by Telegram ID
   app.get('/api/me', (req, res) => {
     const verified = getVerifiedUser(req);
     if (!verified) {
-      res.json({ authenticated: false });
+      res.json({
+        authenticated: false,
+        botConfigured: Boolean(getBotToken()),
+        tonAddress: getTonAddress(),
+      });
       return;
     }
     const user = upsertBotUser(verified);
@@ -305,25 +387,41 @@ async function startServer() {
 
     res.json({
       authenticated: true,
+      tonAddress: getTonAddress(),
       profile: serializeUserForClient(user),
       payments: myPayments,
     });
   });
 
-  // Sync sound preference only
-  app.post('/api/me/preferences', (req, res) => {
+  // Save/link player's personal TON wallet (UQ.../EQ...)
+  app.post('/api/me/wallet', (req, res) => {
     const verified = requireVerifiedUser(req, res);
     if (!verified) return;
+    const rawAddress = String(req.body?.tonWallet || '').trim();
     const user = upsertBotUser(verified);
-    if (typeof req.body?.soundEnabled === 'boolean') {
-      user.soundEnabled = req.body.soundEnabled;
-      scheduleSave();
+
+    if (!rawAddress) {
+      user.tonWallet = undefined;
+      flushDbNow();
+      res.json({ ok: true, profile: serializeUserForClient(user) });
+      return;
     }
+
+    if (!isValidTonAddress(rawAddress)) {
+      res.status(400).json({
+        error: 'Некорректный адрес TON-кошелька. Укажите адрес формата UQ... или EQ... (48 символов).',
+      });
+      return;
+    }
+
+    user.tonWallet = rawAddress;
+    pushHistory(user, 'Кошелёк TON', 0, `Привязан ${rawAddress.slice(0, 6)}...${rawAddress.slice(-4)}`);
+    flushDbNow();
     res.json({ ok: true, profile: serializeUserForClient(user) });
   });
 
-  // Authoritative game event handler (enforces ban, min balance, accrues rakeback & cashback)
-  app.post('/api/me/event', (req, res) => {
+  // Apply game wager / payout delta server-side with rakeback (1%) & Sunday cashback (5% net loss)
+  app.post('/api/me/apply-result', (req, res) => {
     const verified = requireVerifiedUser(req, res);
     if (!verified) return;
     const user = upsertBotUser(verified);
@@ -334,35 +432,37 @@ async function startServer() {
 
     const gameTitle = String(req.body?.gameTitle || 'Игра').slice(0, 80);
     const deltaRaw = Number(req.body?.delta);
-    const delta = Number.isFinite(deltaRaw) ? Math.round(deltaRaw) : 0;
     const detail = String(req.body?.detail || '').slice(0, 160);
-    const isBet = Boolean(req.body?.isBet);
+    if (!Number.isFinite(deltaRaw) || Math.abs(deltaRaw) > 5_000_000) {
+      res.status(400).json({ error: 'Некорректное изменение баланса.' });
+      return;
+    }
+    const delta = round2(deltaRaw);
 
     if (delta < 0) {
       const wager = Math.abs(delta);
-      if (isBet && wager < MIN_BET_STARS) {
-        res.status(400).json({ error: `Минимальная ставка ${MIN_BET_STARS} ★` });
+      if (wager > 0 && wager < MIN_BET_RUB) {
+        res.status(400).json({ error: `Минимальная ставка — ${MIN_BET_RUB} ₽.` });
         return;
       }
-      if (user.stars < wager) {
-        res.status(400).json({ error: 'Недостаточно звёзд на балансе.' });
+      if (user.balanceRub < wager) {
+        res.status(400).json({ error: 'Недостаточно средств на балансе.' });
         return;
       }
-      user.stars -= wager;
-      if (isBet) {
+      user.balanceRub = Math.max(0, round2(user.balanceRub - wager));
+      user.totalWagered = round2(user.totalWagered + wager);
+      user.totalLost = round2(user.totalLost + wager);
+      user.rakebackAccrued = round2(user.rakebackAccrued + wager * RAKEBACK_RATE);
+      user.cashbackAccrued = round2(user.cashbackAccrued + wager * CASHBACK_RATE);
+      if (gameTitle.toLowerCase().includes('кейс')) {
+        user.casesOpened += 1;
+      } else {
         user.gamesPlayed += 1;
-        applyWagerAccruals(user, wager, 0);
       }
     } else if (delta > 0) {
-      if (delta > 50_000_000) {
-        res.status(400).json({ error: 'Некорректная сумма выигрыша.' });
-        return;
-      }
-      user.stars += delta;
-      user.totalWon += delta;
-      // Reduce cashback accrued when user wins back
-      const reduceCashback = Math.min(user.cashbackAccrued, delta * CASHBACK_RATE);
-      user.cashbackAccrued = round2(Math.max(0, user.cashbackAccrued - reduceCashback));
+      user.balanceRub = round2(user.balanceRub + delta);
+      user.totalWon = round2(user.totalWon + delta);
+      user.cashbackAccrued = Math.max(0, round2(user.cashbackAccrued - delta * CASHBACK_RATE));
     }
 
     pushHistory(user, gameTitle, delta, detail);
@@ -370,8 +470,8 @@ async function startServer() {
     res.json({ ok: true, profile: serializeUserForClient(user) });
   });
 
-  // GiftDrop win (deduct bet + add gift to inventory + rakeback/cashback)
-  app.post('/api/me/giftdrop', (req, res) => {
+  // Add won NFT / TG gift to player inventory
+  app.post('/api/me/inventory/add', (req, res) => {
     const verified = requireVerifiedUser(req, res);
     if (!verified) return;
     const user = upsertBotUser(verified);
@@ -379,107 +479,41 @@ async function startServer() {
       res.status(403).json({ error: user.banReason || 'Ваш аккаунт заблокирован.' });
       return;
     }
-    const cost = Math.round(Number(req.body?.cost) || 0);
-    const gift = req.body?.gift as StoredGift | undefined;
-    if (cost < MIN_BET_STARS || user.stars < cost) {
-      res.status(400).json({ error: 'Недостаточно звёзд для открытия коробки.' });
+
+    const g = req.body?.gift;
+    if (!g || typeof g !== 'object') {
+      res.status(400).json({ error: 'Некорректный предмет.' });
       return;
     }
-    if (!gift || typeof gift.name !== 'string') {
-      res.status(400).json({ error: 'Некорректные данные подарка.' });
+    const priceRub = round2(Number(g.priceRub) || 0);
+    if (!Number.isFinite(priceRub) || priceRub < 0 || priceRub > 5_000_000) {
+      res.status(400).json({ error: 'Некорректная стоимость подарка.' });
       return;
     }
-    const cleanGift: StoredGift = {
-      uid: `g_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
-      prizeId: String(gift.prizeId || 'gift').slice(0, 80),
-      name: String(gift.name).slice(0, 80),
-      rarity: ['common', 'rare', 'epic', 'legendary'].includes(gift.rarity) ? gift.rarity : 'common',
-      starsValue: Math.max(0, Math.min(1000000, Math.round(Number(gift.starsValue) || 0))),
-      icon: String(gift.icon || 'gift').slice(0, 32),
-      emoji: String(gift.emoji || '🎁').slice(0, 16),
-      isNft: Boolean(gift.isNft),
+
+    const rarity =
+      g.rarity === 'legendary' || g.rarity === 'epic' || g.rarity === 'rare'
+        ? g.rarity
+        : 'common';
+    const gift: StoredGift = {
+      uid: String(g.uid || `g_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`).slice(0, 80),
+      prizeId: String(g.prizeId || 'gift').slice(0, 80),
+      name: String(g.name || 'Подарок').slice(0, 80),
+      rarity,
+      priceRub,
+      icon: String(g.icon || 'gift').slice(0, 32),
+      emoji: String(g.emoji || '🎁').slice(0, 16),
+      image: typeof g.image === 'string' && g.image.trim() ? g.image.trim().slice(0, 300) : undefined,
+      isNft: Boolean(g.isNft),
       obtainedAt: Date.now(),
     };
-    user.stars -= cost;
-    user.gamesPlayed += 1;
-    user.inventory = [cleanGift, ...user.inventory].slice(0, 120);
-    applyWagerAccruals(user, cost, cleanGift.starsValue);
-    pushHistory(user, 'Гифтопад', -cost, `${cleanGift.emoji} ${cleanGift.name} (${cleanGift.starsValue} ★)`);
-    scheduleSave();
-    res.json({ ok: true, profile: serializeUserForClient(user), gift: cleanGift });
-  });
-
-  // Upgrader result
-  app.post('/api/me/upgrade', (req, res) => {
-    const verified = requireVerifiedUser(req, res);
-    if (!verified) return;
-    const user = upsertBotUser(verified);
-    if (user.banned) {
-      res.status(403).json({ error: user.banReason || 'Ваш аккаунт заблокирован.' });
-      return;
-    }
-    const stakedGiftUid = typeof req.body?.stakedGiftUid === 'string' ? req.body.stakedGiftUid : null;
-    const stakeStars = Math.round(Number(req.body?.stakeStars) || 0);
-    const won = Boolean(req.body?.won);
-    const targetGift = req.body?.targetGift as StoredGift | undefined;
-
-    if (!targetGift || typeof targetGift.name !== 'string') {
-      res.status(400).json({ error: 'Некорректная цель апгрейда.' });
-      return;
-    }
-
-    let wagerValue = stakeStars;
-    let stakeLabel = `${stakeStars} ★`;
-
-    if (stakedGiftUid) {
-      const idx = user.inventory.findIndex((g) => g.uid === stakedGiftUid);
-      if (idx === -1) {
-        res.status(400).json({ error: 'Подарок не найден в инвентаре.' });
-        return;
-      }
-      const removed = user.inventory.splice(idx, 1)[0];
-      wagerValue = removed.starsValue;
-      stakeLabel = `${removed.emoji} ${removed.name}`;
-    } else {
-      if (stakeStars < MIN_BET_STARS || user.stars < stakeStars) {
-        res.status(400).json({ error: 'Недостаточно звёзд для апгрейда.' });
-        return;
-      }
-      user.stars -= stakeStars;
-    }
-
-    const targetValue = Math.max(0, Math.min(1000000, Math.round(Number(targetGift.starsValue) || 0)));
-    user.gamesPlayed += 1;
-    applyWagerAccruals(user, wagerValue, won ? targetValue : 0);
-
-    if (won) {
-      const newGift: StoredGift = {
-        uid: `u_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
-        prizeId: String(targetGift.prizeId || 'gift').slice(0, 80),
-        name: String(targetGift.name).slice(0, 80),
-        rarity: ['common', 'rare', 'epic', 'legendary'].includes(targetGift.rarity) ? targetGift.rarity : 'rare',
-        starsValue: targetValue,
-        icon: String(targetGift.icon || 'gift').slice(0, 32),
-        emoji: String(targetGift.emoji || '🎁').slice(0, 16),
-        isNft: Boolean(targetGift.isNft),
-        obtainedAt: Date.now(),
-      };
-      user.inventory = [newGift, ...user.inventory].slice(0, 120);
-      user.totalWon += targetValue;
-    }
-
-    pushHistory(
-      user,
-      'Апгрейдер',
-      stakedGiftUid ? 0 : -stakeStars,
-      `${won ? 'Успех' : 'Мимо'}: ${stakeLabel} → ${targetGift.emoji} ${targetGift.name}`
-    );
-    scheduleSave();
+    user.inventory = [gift, ...user.inventory].slice(0, 80);
+    flushDbNow();
     res.json({ ok: true, profile: serializeUserForClient(user) });
   });
 
-  // Cases opening (enforces 24h cooldown on daily case server-side)
-  app.post('/api/me/cases', (req, res) => {
+  // Sell gift from inventory for RUB balance
+  app.post('/api/me/inventory/sell', (req, res) => {
     const verified = requireVerifiedUser(req, res);
     if (!verified) return;
     const user = upsertBotUser(verified);
@@ -487,104 +521,82 @@ async function startServer() {
       res.status(403).json({ error: user.banReason || 'Ваш аккаунт заблокирован.' });
       return;
     }
-    const isDaily = Boolean(req.body?.isDaily);
-    const caseName = String(req.body?.caseName || 'Кейс').slice(0, 80);
-    const priceEach = Math.max(0, Math.round(Number(req.body?.priceEach) || 0));
-    const prizes = Array.isArray(req.body?.prizes) ? req.body.prizes.slice(0, 5) : [];
-    if (prizes.length === 0) {
-      res.status(400).json({ error: 'Пустой результат кейса.' });
-      return;
-    }
 
-    if (isDaily) {
-      if (user.lastDailyCaseAt && Date.now() < user.lastDailyCaseAt + DAILY_CASE_COOLDOWN_MS) {
-        res.status(400).json({ error: 'Ежедневный кейс уже открыт. Подождите 24 часа.' });
-        return;
-      }
-      user.lastDailyCaseAt = Date.now();
-    } else {
-      const totalCost = priceEach * prizes.length;
-      if (totalCost <= 0 || user.stars < totalCost) {
-        res.status(400).json({ error: 'Недостаточно звёзд для открытия кейса.' });
-        return;
-      }
-      user.stars -= totalCost;
-      applyWagerAccruals(
-        user,
-        totalCost,
-        prizes.reduce((s: number, p: { starsValue?: number }) => s + Math.max(0, Number(p?.starsValue) || 0), 0)
-      );
-    }
-
-    let starsWon = 0;
-    const addedGifts: StoredGift[] = [];
-    for (const p of prizes as Array<{
-      id?: string;
-      name?: string;
-      rarity?: StoredGift['rarity'];
-      starsValue?: number;
-      icon?: string;
-      emoji?: string;
-      isNft?: boolean;
-      isStarsOnly?: boolean;
-    }>) {
-      const val = Math.max(0, Math.min(isDaily ? 3 : 500000, Math.round(Number(p.starsValue) || 0)));
-      if (p.isStarsOnly || isDaily) {
-        starsWon += val;
-      } else {
-        addedGifts.push({
-          uid: `c_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
-          prizeId: String(p.id || 'gift').slice(0, 80),
-          name: String(p.name || 'Подарок').slice(0, 80),
-          rarity: p.rarity && ['common', 'rare', 'epic', 'legendary'].includes(p.rarity) ? p.rarity : 'common',
-          starsValue: val,
-          icon: String(p.icon || 'gift').slice(0, 32),
-          emoji: String(p.emoji || '🎁').slice(0, 16),
-          isNft: Boolean(p.isNft),
-          obtainedAt: Date.now(),
-        });
-      }
-    }
-
-    if (starsWon > 0) {
-      user.stars += starsWon;
-      user.totalWon += starsWon;
-    }
-    user.inventory = [...addedGifts, ...user.inventory].slice(0, 120);
-    user.casesOpened += prizes.length;
-    const netDelta = starsWon - (isDaily ? 0 : priceEach * prizes.length);
-    const summary = prizes
-      .map((p: { emoji?: string; name?: string }) => `${p?.emoji || '🎁'} ${p?.name || ''}`)
-      .slice(0, 3)
-      .join(', ');
-    pushHistory(user, caseName, netDelta, summary);
-    scheduleSave();
-    res.json({ ok: true, profile: serializeUserForClient(user) });
-  });
-
-  // Sell gift from inventory
-  app.post('/api/me/sell-gift', (req, res) => {
-    const verified = requireVerifiedUser(req, res);
-    if (!verified) return;
-    const user = upsertBotUser(verified);
-    if (user.banned) {
-      res.status(403).json({ error: user.banReason || 'Ваш аккаунт заблокирован.' });
-      return;
-    }
     const uid = String(req.body?.uid || '');
-    const idx = user.inventory.findIndex((g) => g.uid === uid);
+    const idx = user.inventory.findIndex((item) => item.uid === uid);
     if (idx === -1) {
-      res.status(404).json({ error: 'Подарок не найден.' });
+      res.status(404).json({ error: 'Предмет не найден в инвентаре.' });
       return;
     }
-    const [gift] = user.inventory.splice(idx, 1);
-    user.stars += gift.starsValue;
-    pushHistory(user, 'Продажа подарка', gift.starsValue, `${gift.emoji} ${gift.name}`);
-    scheduleSave();
-    res.json({ ok: true, profile: serializeUserForClient(user) });
+    const [removed] = user.inventory.splice(idx, 1);
+    const value = Math.max(0, round2(removed.priceRub));
+    user.balanceRub = round2(user.balanceRub + value);
+    pushHistory(user, 'Продажа подарка', value, `${removed.name} (+${value} ₽)`);
+    flushDbNow();
+    res.json({ ok: true, soldValue: value, profile: serializeUserForClient(user) });
   });
 
-  // Claim Rakeback (1% of wager, minimum 1 ★)
+  // Daily free case (strictly server-side cooldown & low value: mostly 0 ₽, rarely 2–6 ₽)
+  app.post('/api/me/open-daily', (req, res) => {
+    const verified = requireVerifiedUser(req, res);
+    if (!verified) return;
+    const user = upsertBotUser(verified);
+    if (user.banned) {
+      res.status(403).json({ error: user.banReason || 'Ваш аккаунт заблокирован.' });
+      return;
+    }
+
+    const now = Date.now();
+    if (user.lastDailyCaseAt && user.lastDailyCaseAt + DAILY_CASE_COOLDOWN_MS > now) {
+      const remainingMs = user.lastDailyCaseAt + DAILY_CASE_COOLDOWN_MS - now;
+      res.status(429).json({
+        error: 'Ежедневный кейс уже открыт.',
+        remainingMs,
+        profile: serializeUserForClient(user),
+      });
+      return;
+    }
+
+    const roll = Math.random();
+    let prizeId = 'd-0';
+    let rubReward = 0;
+    let name = 'Пусто (0 ₽)';
+    if (roll >= 0.99) {
+      prizeId = 'd-3';
+      rubReward = 6;
+      name = '6 ₽';
+    } else if (roll >= 0.96) {
+      prizeId = 'd-2';
+      rubReward = 4;
+      name = '4 ₽';
+    } else if (roll >= 0.88) {
+      prizeId = 'd-1';
+      rubReward = 2;
+      name = '2 ₽';
+    }
+
+    user.lastDailyCaseAt = now;
+    user.casesOpened += 1;
+    if (rubReward > 0) {
+      user.balanceRub = round2(user.balanceRub + rubReward);
+      user.totalWon = round2(user.totalWon + rubReward);
+    }
+    pushHistory(user, 'Ежедневный кейс', rubReward, rubReward > 0 ? `Выпало +${rubReward} ₽` : 'Пусто (0 ₽)');
+    flushDbNow();
+    res.json({ ok: true, prizeId, rubReward, name, profile: serializeUserForClient(user) });
+  });
+
+  // Save sound toggle
+  app.post('/api/me/sound', (req, res) => {
+    const verified = requireVerifiedUser(req, res);
+    if (!verified) return;
+    const user = upsertBotUser(verified);
+    user.soundEnabled = Boolean(req.body?.soundEnabled);
+    scheduleSave();
+    res.json({ ok: true, soundEnabled: user.soundEnabled });
+  });
+
+  // Claim Rakeback (1% of every wager, claimable anytime from 1 ₽)
   app.post('/api/me/claim-rakeback', (req, res) => {
     const verified = requireVerifiedUser(req, res);
     if (!verified) return;
@@ -595,17 +607,17 @@ async function startServer() {
     }
     const claimable = Math.floor(user.rakebackAccrued);
     if (claimable < 1) {
-      res.status(400).json({ error: 'Минимум для вывода рейкбека — 1 ★.' });
+      res.status(400).json({ error: 'Минимум для получения рейкбека — 1 ₽.' });
       return;
     }
     user.rakebackAccrued = round2(user.rakebackAccrued - claimable);
-    user.stars += claimable;
-    pushHistory(user, 'Рейкбек (1%)', claimable, `Начислен рейкбек +${claimable} ★`);
+    user.balanceRub = round2(user.balanceRub + claimable);
+    pushHistory(user, 'Рейкбек (1%)', claimable, `Начислен рейкбек +${claimable} ₽`);
     flushDbNow();
     res.json({ ok: true, claimed: claimable, profile: serializeUserForClient(user) });
   });
 
-  // Claim Cashback (5% of net losses, minimum 1 ★)
+  // Claim Weekly Cashback (5% of net losses, strictly unlocked on Sundays MSK)
   app.post('/api/me/claim-cashback', (req, res) => {
     const verified = requireVerifiedUser(req, res);
     if (!verified) return;
@@ -614,195 +626,132 @@ async function startServer() {
       res.status(403).json({ error: user.banReason || 'Ваш аккаунт заблокирован.' });
       return;
     }
+    const sunday = getSundayCashbackInfo();
+    if (!sunday.isSunday) {
+      res.status(400).json({ error: 'Еженедельный кешбэк доступен только по воскресеньям (МСК).' });
+      return;
+    }
+    if (user.lastCashbackClaimedSundayKey === sunday.currentSundayKey) {
+      res.status(400).json({ error: 'Кешбэк за это воскресенье уже получен.' });
+      return;
+    }
     const claimable = Math.floor(user.cashbackAccrued);
     if (claimable < 1) {
-      res.status(400).json({ error: 'Минимум для вывода кешбэка — 1 ★.' });
+      res.status(400).json({ error: 'Минимум для получения кешбэка — 1 ₽.' });
       return;
     }
     user.cashbackAccrued = round2(user.cashbackAccrued - claimable);
-    user.stars += claimable;
-    pushHistory(user, 'Кешбэк (5%)', claimable, `Возврат кешбэка +${claimable} ★`);
+    user.lastCashbackClaimedSundayKey = sunday.currentSundayKey;
+    user.balanceRub = round2(user.balanceRub + claimable);
+    pushHistory(user, 'Воскресный кешбэк (5%)', claimable, `Еженедельный возврат +${claimable} ₽`);
     flushDbNow();
     res.json({ ok: true, claimed: claimable, profile: serializeUserForClient(user) });
   });
 
-  // Create real Telegram Stars (XTR) invoice link (minimum 10 Stars)
-  app.post('/api/payments/stars-invoice', async (req, res) => {
-    const verified = getVerifiedUser(req);
-    const amountRaw = Number(req.body?.amount);
-    const amount = Number.isFinite(amountRaw) ? Math.round(amountRaw) : 0;
-    const sendToChat = Boolean(req.body?.sendToChat);
-
-    if (verified) {
-      const u = upsertBotUser(verified);
-      if (u.banned) {
-        res.status(403).json({ error: u.banReason || 'Ваш аккаунт заблокирован.' });
-        return;
-      }
-    }
-
-    if (amount < MIN_BET_STARS || amount > 100000) {
-      res.status(400).json({ error: `Сумма пополнения должна быть от ${MIN_BET_STARS} до 100 000 ★` });
-      return;
-    }
-
+  // Verify channel subscription to @NewsEasyGames (+10 ₽ bonus)
+  app.post('/api/telegram/check-subscription', async (req, res) => {
+    const verified = requireVerifiedUser(req, res);
+    if (!verified) return;
+    const user = upsertBotUser(verified);
+    const channel = getChannelUsername();
     const token = getBotToken();
+
     if (!token) {
-      res.status(503).json({
-        configured: false,
-        error: 'Бот не подключён: задайте TELEGRAM_BOT_TOKEN в настройках сервера.',
-      });
+      res.status(503).json({ error: 'Бот @EasyGameesBot временно недоступен для проверки подписки.' });
       return;
     }
-
-    cleanupOldPendingPayments();
-    const userPart = verified ? String(verified.id) : 'guest';
-    const payload = `eg_stars_${userPart}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-    const rates = await fetchMarketRates();
-    const rubAmount = Math.round(amount * rates.starsRubRate * 100) / 100;
 
     try {
-      const invoiceParams = {
-        title: `Пополнение ${amount} ★`,
-        description: `Зачисление ${amount} звёзд на баланс EasyGames`,
-        payload,
-        provider_token: '',
-        currency: 'XTR',
-        prices: [{ label: `${amount} звёзд`, amount }],
-      };
+      const result = (await telegramApi('getChatMember', {
+        chat_id: channel,
+        user_id: verified.id,
+      })) as { ok?: boolean; result?: { status?: string }; description?: string } | null;
 
-      const linkResp = (await telegramApi('createInvoiceLink', invoiceParams)) as {
-        ok?: boolean;
-        result?: string;
-        description?: string;
-      } | null;
-
-      if (!linkResp?.ok || typeof linkResp.result !== 'string') {
-        res.status(502).json({
-          configured: true,
-          error: linkResp?.description || 'Не удалось создать инвойс Telegram Stars.',
+      if (!result?.ok || !result.result?.status) {
+        res.status(400).json({
+          subscribed: false,
+          error: `Не удалось проверить подписку на ${channel}. Убедитесь, что бот @EasyGameesBot добавлен администратором канала.`,
         });
         return;
       }
 
-      const db = getDb();
-      db.payments[payload] = {
-        payload,
-        telegramId: verified?.id,
-        method: 'stars',
-        amount,
-        rubAmount,
-        status: 'pending',
-        createdAt: Date.now(),
-      };
+      const status = result.result.status;
+      const subscribed = ['creator', 'administrator', 'member', 'restricted'].includes(status);
+      user.channelSubscribed = subscribed;
+
+      let rewardRub = 0;
+      if (subscribed && !user.channelRewardClaimed) {
+        user.channelRewardClaimed = true;
+        user.balanceRub = round2(user.balanceRub + CHANNEL_REWARD_RUB);
+        rewardRub = CHANNEL_REWARD_RUB;
+        pushHistory(user, 'Подписка на канал', CHANNEL_REWARD_RUB, `Бонус за ${channel} (+${CHANNEL_REWARD_RUB} ₽)`);
+      }
       flushDbNow();
 
-      let sentToChat = false;
-      if (sendToChat && verified?.id) {
-        const msgResp = (await telegramApi('sendInvoice', {
-          chat_id: verified.id,
-          ...invoiceParams,
-        })) as { ok?: boolean } | null;
-        sentToChat = Boolean(msgResp?.ok);
-      }
-
       res.json({
-        configured: true,
-        invoiceUrl: linkResp.result,
-        amount,
-        payload,
-        sentToChat,
+        subscribed,
+        rewardRub,
+        channel,
+        profile: serializeUserForClient(user),
       });
     } catch {
-      res.status(502).json({ error: 'Ошибка соединения с Telegram Bot API.' });
+      res.status(500).json({ error: 'Ошибка соединения с Telegram API при проверке подписки.' });
     }
   });
 
-  // Verify & credit a paid Telegram Stars invoice (persistent & idempotent)
-  app.get('/api/payments/status/:payload', (req, res) => {
-    const payload = String(req.params.payload || '').trim();
-    if (!/^[a-zA-Z0-9_\-]{8,128}$/.test(payload)) {
-      res.status(400).json({ error: 'Некорректный идентификатор платежа' });
-      return;
-    }
-    const db = getDb();
-    const record = db.payments[payload];
-    if (!record) {
-      res.json({ found: false, paid: false, status: 'not_found', amount: 0 });
-      return;
-    }
-
-    if (record.status === 'paid' && record.telegramId) {
-      const result = creditUserDeposit(payload);
-      res.json({
-        found: true,
-        paid: true,
-        newlyCredited: result.credited,
-        status: result.payment?.status || 'credited',
-        amount: record.amount,
-        balance: result.user?.stars,
-      });
-      return;
-    }
-
-    res.json({
-      found: true,
-      paid: record.status === 'paid' || record.status === 'credited',
-      newlyCredited: false,
-      status: record.status,
-      amount: record.amount,
-      balance: record.telegramId ? db.users[String(record.telegramId)]?.stars : undefined,
-    });
-  });
-
-  // Build Tonkeeper / Wallet crypto top-up intent and save pending record for admin approval
+  // =========================================================================
+  // TON-ONLY DEPOSITS (Tonkeeper / Wallet -> UQBSWPH6iPhsB7A67czIBlBOCqyeoYgJFOHyTnPLT2zSTxyN)
+  // =========================================================================
   app.post('/api/payments/ton-intent', async (req, res) => {
     const verified = getVerifiedUser(req);
-    const starsRaw = Number(req.body?.amount);
-    const stars = Number.isFinite(starsRaw) ? Math.round(starsRaw) : 0;
+    const rubRaw = Number(req.body?.rubAmount);
+    const rubAmount = Number.isFinite(rubRaw) ? round2(rubRaw) : 0;
+    const senderWalletRaw = typeof req.body?.senderWallet === 'string' ? req.body.senderWallet.trim() : '';
 
-    if (stars < MIN_BET_STARS || stars > 1000000) {
-      res.status(400).json({ error: `Сумма должна быть от ${MIN_BET_STARS} ★` });
+    if (rubAmount < MIN_DEPOSIT_RUB || rubAmount > 1_000_000) {
+      res.status(400).json({ error: `Сумма пополнения должна быть от ${MIN_DEPOSIT_RUB} до 1 000 000 ₽.` });
       return;
     }
 
+    if (verified) {
+      const user = upsertBotUser(verified);
+      if (user.banned) {
+        res.status(403).json({ error: user.banReason || 'Ваш аккаунт заблокирован.' });
+        return;
+      }
+      if (senderWalletRaw && isValidTonAddress(senderWalletRaw)) {
+        user.tonWallet = senderWalletRaw;
+        scheduleSave();
+      }
+    }
+
+    cleanupOldPendingPayments();
     const address = getTonAddress();
     const rates = await fetchMarketRates();
-    const rubAmount = Math.round(stars * rates.starsRubRate * 100) / 100;
-    const tonAmount = Math.max(0.01, Math.round((rubAmount / rates.tonRubRate) * 1000) / 1000);
+    const tonAmount = Math.max(0.05, Math.round((rubAmount / rates.tonRubRate) * 1000) / 1000);
     const nanoTon = Math.round(tonAmount * 1_000_000_000);
-    const userLabel = verified ? String(verified.id) : 'guest';
+    const userLabel = verified ? String(verified.id) : 'tg';
     const shortRand = crypto.randomBytes(2).toString('hex').toUpperCase();
-    const comment = `EG-${userLabel}-${stars}-${shortRand}`;
+    const comment = `EG-${userLabel}-${Math.round(rubAmount)}-${shortRand}`;
     const payload = `eg_ton_${userLabel}_${Date.now()}_${shortRand}`;
 
     if (verified) {
       const db = getDb();
+      const user = upsertBotUser(verified);
       db.payments[payload] = {
         payload,
         telegramId: verified.id,
         method: 'ton',
-        amount: stars,
-        tonAmount,
         rubAmount,
+        tonAmount,
         comment,
+        senderWallet:
+          (senderWalletRaw && isValidTonAddress(senderWalletRaw) ? senderWalletRaw : user.tonWallet) ||
+          undefined,
         status: 'pending',
         createdAt: Date.now(),
       };
       flushDbNow();
-    }
-
-    if (!address) {
-      res.json({
-        configured: false,
-        payload,
-        tonAmount,
-        rubAmount,
-        stars,
-        comment,
-        error: 'Задайте TON_DEPOSIT_ADDRESS в настройках сервера для приёма TON.',
-      });
-      return;
     }
 
     const encodedComment = encodeURIComponent(comment);
@@ -812,168 +761,231 @@ async function startServer() {
       address,
       tonAmount,
       rubAmount,
-      stars,
+      tonRubRate: rates.tonRubRate,
       comment,
       tonkeeperUrl: `https://app.tonkeeper.com/transfer/${encodeURIComponent(address)}?amount=${nanoTon}&text=${encodedComment}`,
       walletUrl: `ton://transfer/${encodeURIComponent(address)}?amount=${nanoTon}&text=${encodedComment}`,
     });
   });
 
-  // Real Telegram channel subscription check via getChatMember (verified ID only)
-  app.post('/api/telegram/check-subscription', async (req, res) => {
-    const channel = getChannelUsername();
-    const verified = getVerifiedUser(req);
+  // Real Toncenter blockchain verification for incoming TON deposits (idempotent by txHash)
+  app.post('/api/payments/ton-check/:payload', async (req, res) => {
+    const payload = String(req.params.payload || '').trim();
+    if (!/^[a-zA-Z0-9_\-]{8,128}$/.test(payload)) {
+      res.status(400).json({ error: 'Некорректный идентификатор платежа.' });
+      return;
+    }
 
-    if (!verified) {
+    const db = getDb();
+    const record = db.payments[payload];
+    if (!record) {
+      res.status(404).json({ error: 'Заявка на пополнение не найдена.' });
+      return;
+    }
+
+    if (record.status === 'credited') {
       res.json({
-        configured: Boolean(getBotToken()),
-        subscribed: false,
-        channel,
-        error: 'Откройте EasyGames через Telegram-бота @EasyGameesBot для проверки подписки.',
+        found: true,
+        paid: true,
+        newlyCredited: false,
+        rubAmount: record.rubAmount,
+        tonAmount: record.tonAmount,
+        txHash: record.txHash,
       });
       return;
     }
 
-    const user = upsertBotUser(verified);
-    if (user.banned) {
-      res.status(403).json({ error: user.banReason || 'Ваш аккаунт заблокирован.' });
-      return;
-    }
-    if (user.channelRewardClaimed) {
-      res.json({
-        configured: true,
-        subscribed: true,
-        alreadyClaimed: true,
-        channel,
-        profile: serializeUserForClient(user),
-      });
-      return;
-    }
-
-    const token = getBotToken();
-    if (!token) {
-      res.json({
-        configured: false,
-        subscribed: false,
-        channel,
-        error: 'Бот ещё не подключён на сервере.',
-      });
-      return;
-    }
+    const address = getTonAddress();
+    const apiKey = getToncenterApiKey();
+    const url = new URL('https://toncenter.com/api/v2/getTransactions');
+    url.searchParams.set('address', address);
+    url.searchParams.set('limit', '30');
+    if (apiKey) url.searchParams.set('api_key', apiKey);
 
     try {
-      const resp = (await telegramApi('getChatMember', {
-        chat_id: channel,
-        user_id: verified.id,
-      })) as { ok?: boolean; result?: { status?: string }; description?: string } | null;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      const resp = await fetch(url.toString(), { signal: controller.signal });
+      clearTimeout(timer);
 
-      if (!resp?.ok || !resp.result?.status) {
-        res.json({
-          configured: true,
-          subscribed: false,
-          channel,
-          error:
-            resp?.description ||
-            `Не удалось проверить подписку. Убедитесь, что бот добавлен администратором в ${channel}.`,
+      if (!resp.ok) {
+        res.status(502).json({
+          found: false,
+          paid: false,
+          error: 'Сеть Toncenter временно перегружена. Повторите проверку через минуту.',
         });
         return;
       }
 
-      const status = resp.result.status;
-      const subscribed =
-        status === 'creator' ||
-        status === 'administrator' ||
-        status === 'member' ||
-        status === 'restricted';
+      const data = (await resp.json()) as { ok?: boolean; result?: ToncenterTx[] };
+      const txs = Array.isArray(data.result) ? data.result : [];
+      const minNano = Math.floor(record.tonAmount * 0.97 * 1_000_000_000);
+      const targetComment = record.comment.trim().toLowerCase();
+      const senderNorm = normalizeTonAddr(record.senderWallet);
+      const createdSec = Math.floor(record.createdAt / 1000) - 120;
 
-      if (subscribed && !user.channelRewardClaimed) {
-        user.channelSubscribed = true;
-        user.channelRewardClaimed = true;
-        user.stars += CHANNEL_REWARD_STARS;
-        user.totalWon += CHANNEL_REWARD_STARS;
-        pushHistory(user, 'Подписка на канал', CHANNEL_REWARD_STARS, `Подписка ${channel} подтверждена`);
-        flushDbNow();
+      const matched = txs.find((tx) => {
+        const hash = tx.transaction_id?.hash;
+        if (!hash || db.processedTxHashes[hash]) return false;
+        const valNano = Number(tx.in_msg?.value || '0');
+        if (!Number.isFinite(valNano) || valNano < minNano) return false;
+        if (typeof tx.utime === 'number' && tx.utime < createdSec) return false;
+
+        const comment = decodeTxComment(tx).toLowerCase();
+        const srcNorm = normalizeTonAddr(tx.in_msg?.source);
+        const commentMatches = Boolean(targetComment && comment.includes(targetComment));
+        const senderMatches = Boolean(senderNorm && srcNorm && srcNorm === senderNorm && !comment);
+        return commentMatches || senderMatches;
+      });
+
+      if (!matched || !matched.transaction_id?.hash) {
+        res.json({
+          found: false,
+          paid: false,
+          message: 'Перевод пока не обнаружен в блокчейне TON. Если вы уже отправили, подождите 15–30 секунд.',
+        });
+        return;
       }
 
+      const paidTon = Number(matched.in_msg?.value || '0') / 1_000_000_000;
+      const result = creditTonDeposit(payload, 'toncenter', matched.transaction_id.hash, paidTon);
+
       res.json({
-        configured: true,
-        subscribed,
-        status,
-        channel,
-        rewarded: subscribed,
-        profile: serializeUserForClient(user),
+        found: true,
+        paid: true,
+        newlyCredited: result.credited,
+        rubAmount: record.rubAmount,
+        tonAmount: Math.round(paidTon * 1000) / 1000,
+        txHash: matched.transaction_id.hash,
+        profile: result.user ? serializeUserForClient(result.user) : undefined,
       });
     } catch {
-      res.json({
-        configured: true,
-        subscribed: false,
-        channel,
-        error: 'Ошибка запроса к Telegram Bot API.',
+      res.status(502).json({
+        found: false,
+        paid: false,
+        error: 'Не удалось связаться с Toncenter. Повторите проверку чуть позже.',
       });
     }
   });
 
+  // Telegram Bot Webhook (handles /start only; Stars payments disabled)
+  app.post('/api/bot/webhook', async (req, res) => {
+    const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
+    if (expectedSecret && req.headers['x-telegram-bot-api-secret-token'] !== expectedSecret) {
+      res.sendStatus(403);
+      return;
+    }
+
+    const update = req.body as {
+      message?: {
+        chat?: { id?: number };
+        from?: { id?: number; first_name?: string; username?: string };
+        text?: string;
+      };
+    };
+
+    try {
+      const msg = update.message;
+      if (msg?.chat?.id && msg.from?.id && msg.text?.startsWith('/start')) {
+        upsertBotUser({
+          id: msg.from.id,
+          firstName: msg.from.first_name,
+          username: msg.from.username,
+        });
+        const appUrl = (process.env.WEBAPP_URL || process.env.APP_URL || 'https://easy-games-neon.vercel.app').replace(
+          /\/$/,
+          ''
+        );
+        await telegramApi('sendMessage', {
+          chat_id: msg.chat.id,
+          text:
+            `Добро пожаловать в EasyGames! 🎮\n\n` +
+            `• Валюты: ₽ и TON\n` +
+            `• Пополнение напрямую через Tonkeeper\n` +
+            `• Еженедельный кешбэк 5% каждое воскресенье\n` +
+            `• Канал новостей: ${getChannelUsername()}`,
+          reply_markup: {
+            inline_keyboard: [[{ text: '🎮 Открыть EasyGames', web_app: { url: appUrl } }]],
+          },
+        });
+      }
+    } catch (err) {
+      console.error('Webhook handling error:', err);
+    }
+
+    res.json({ ok: true });
+  });
+
   // =========================================================================
-  // ADMIN PANEL API (strictly locked to Telegram ID 8424948291 via HMAC auth)
+  // ADMIN PANEL (strictly Telegram ID 8424948291 verified by HMAC-SHA256)
   // =========================================================================
   app.get('/api/admin/overview', (req, res) => {
     const admin = requireAdmin(req, res);
     if (!admin) return;
     const db = getDb();
-    const usersList = Object.values(db.users);
-    const paymentsList = Object.values(db.payments).sort((a, b) => b.createdAt - a.createdAt);
+    const users = Object.values(db.users).sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+    const payments = Object.values(db.payments).sort((a, b) => b.createdAt - a.createdAt).slice(0, 60);
+
+    const totals = users.reduce(
+      (acc, u) => {
+        acc.users += 1;
+        acc.totalBalanceRub += u.balanceRub;
+        acc.totalDepositedRub += u.totalDeposited;
+        acc.totalDepositedTon += u.totalDepositedTon;
+        acc.totalWageredRub += u.totalWagered;
+        acc.totalWonRub += u.totalWon;
+        if (u.banned) acc.banned += 1;
+        if (u.tonWallet) acc.walletsLinked += 1;
+        return acc;
+      },
+      {
+        users: 0,
+        banned: 0,
+        walletsLinked: 0,
+        totalBalanceRub: 0,
+        totalDepositedRub: 0,
+        totalDepositedTon: 0,
+        totalWageredRub: 0,
+        totalWonRub: 0,
+      }
+    );
 
     res.json({
       adminId: ADMIN_TELEGRAM_ID,
-      stats: {
-        totalUsers: usersList.length,
-        bannedUsers: usersList.filter((u) => u.banned).length,
-        totalStarsInEconomy: usersList.reduce((s, u) => s + u.stars, 0),
-        totalDeposited: usersList.reduce((s, u) => s + u.totalDeposited, 0),
-        totalWagered: usersList.reduce((s, u) => s + u.totalWagered, 0),
-        pendingTonPayments: paymentsList.filter((p) => p.method === 'ton' && p.status === 'pending').length,
+      tonAddress: getTonAddress(),
+      totals: {
+        ...totals,
+        totalBalanceRub: round2(totals.totalBalanceRub),
+        totalDepositedRub: round2(totals.totalDepositedRub),
+        totalDepositedTon: Math.round(totals.totalDepositedTon * 1000) / 1000,
+        totalWageredRub: round2(totals.totalWageredRub),
+        totalWonRub: round2(totals.totalWonRub),
       },
-      pendingPayments: paymentsList.filter((p) => p.status === 'pending').slice(0, 40),
-      recentPayments: paymentsList.slice(0, 40),
-      logs: db.adminLogs.slice(0, 50),
-    });
-  });
-
-  app.get('/api/admin/users', (req, res) => {
-    const admin = requireAdmin(req, res);
-    if (!admin) return;
-    const q = String(req.query.q || '').trim().toLowerCase();
-    const db = getDb();
-    const rows = Object.values(db.users)
-      .filter((u) => {
-        if (!q) return true;
-        return (
-          String(u.telegramId).includes(q) ||
-          u.firstName.toLowerCase().includes(q) ||
-          (u.username || '').toLowerCase().includes(q)
-        );
-      })
-      .sort((a, b) => b.lastSeenAt - a.lastSeenAt)
-      .slice(0, 100)
-      .map((u) => ({
+      users: users.map((u) => ({
         telegramId: u.telegramId,
         firstName: u.firstName,
         username: u.username || '',
-        stars: u.stars,
-        totalWon: u.totalWon,
-        totalWagered: u.totalWagered,
-        totalDeposited: u.totalDeposited,
+        tonWallet: u.tonWallet || '',
+        balanceRub: round2(u.balanceRub),
+        totalDeposited: round2(u.totalDeposited),
+        totalDepositedTon: Math.round(u.totalDepositedTon * 1000) / 1000,
+        totalWagered: round2(u.totalWagered),
+        totalWon: round2(u.totalWon),
         rakebackAccrued: round2(u.rakebackAccrued),
         cashbackAccrued: round2(u.cashbackAccrued),
         gamesPlayed: u.gamesPlayed,
+        casesOpened: u.casesOpened,
+        inventoryCount: u.inventory.length,
         banned: u.banned,
         banReason: u.banReason || '',
         lastSeenAt: u.lastSeenAt,
-      }));
-    res.json({ users: rows });
+      })),
+      payments,
+      logs: db.adminLogs.slice(0, 60),
+    });
   });
 
-  app.post('/api/admin/users/:id/stars', async (req, res) => {
+  app.post('/api/admin/users/:id/balance', (req, res) => {
     const admin = requireAdmin(req, res);
     if (!admin) return;
     const targetId = Number(req.params.id);
@@ -981,44 +993,40 @@ async function startServer() {
       res.status(400).json({ error: 'Некорректный Telegram ID.' });
       return;
     }
-    const mode = req.body?.mode as 'add' | 'sub' | 'set';
+    const mode = req.body?.mode === 'set' || req.body?.mode === 'sub' ? req.body.mode : 'add';
     const amountRaw = Number(req.body?.amount);
-    const amount = Number.isFinite(amountRaw) ? Math.round(amountRaw) : -1;
-    const reason = String(req.body?.reason || '').trim().slice(0, 120);
-
-    if (!['add', 'sub', 'set'].includes(mode) || amount < 0 || amount > 10_000_000) {
-      res.status(400).json({ error: 'Укажите корректную операцию и сумму.' });
+    if (!Number.isFinite(amountRaw) || amountRaw < 0 || amountRaw > 10_000_000) {
+      res.status(400).json({ error: 'Некорректная сумма (₽).' });
       return;
     }
+    const amount = round2(amountRaw);
+    const note = String(req.body?.note || '').trim().slice(0, 120);
+    const user = upsertBotUser({ id: targetId });
+    const prev = user.balanceRub;
 
-    const target = upsertBotUser({ id: targetId });
-    const prevStars = target.stars;
-    if (mode === 'add') {
-      target.stars += amount;
-      pushHistory(target, 'Начисление админа', amount, reason || `Выдано +${amount} ★`);
+    if (mode === 'set') {
+      user.balanceRub = amount;
     } else if (mode === 'sub') {
-      target.stars = Math.max(0, target.stars - amount);
-      pushHistory(target, 'Списание админа', -(prevStars - target.stars), reason || `Списано −${amount} ★`);
+      user.balanceRub = Math.max(0, round2(prev - amount));
     } else {
-      target.stars = amount;
-      pushHistory(target, 'Корректировка баланса', target.stars - prevStars, reason || `Баланс установлен: ${amount} ★`);
+      user.balanceRub = round2(prev + amount);
     }
 
+    const diff = round2(user.balanceRub - prev);
+    pushHistory(
+      user,
+      'Администратор',
+      diff,
+      note || (diff >= 0 ? `Начисление +${diff} ₽` : `Списание ${diff} ₽`)
+    );
     addAdminLog(
       admin.id,
-      `balance_${mode}`,
-      `${prevStars} → ${target.stars} ★${reason ? ` (${reason})` : ''}`,
+      mode === 'set' ? 'set_balance' : mode === 'sub' ? 'sub_balance' : 'add_balance',
+      `${prev} ₽ → ${user.balanceRub} ₽${note ? ` (${note})` : ''}`,
       targetId
     );
-
-    if (mode === 'add' && amount > 0 && req.body?.notify !== false) {
-      await telegramApi('sendMessage', {
-        chat_id: targetId,
-        text: `🎁 Администратор начислил вам +${amount} ★${reason ? `\nПричина: ${reason}` : ''}\nТекущий баланс: ${target.stars} ★`,
-      }).catch(() => {});
-    }
-
-    res.json({ ok: true, user: serializeUserForClient(target) });
+    flushDbNow();
+    res.json({ ok: true, balanceRub: user.balanceRub });
   });
 
   app.post('/api/admin/users/:id/ban', (req, res) => {
@@ -1034,258 +1042,59 @@ async function startServer() {
       return;
     }
     const banned = Boolean(req.body?.banned);
-    const reason = String(req.body?.reason || '').trim().slice(0, 160);
-    const target = upsertBotUser({ id: targetId });
-    target.banned = banned;
-    target.banReason = banned ? reason || 'Нарушение правил сервиса.' : undefined;
+    const reason = String(req.body?.reason || '').trim().slice(0, 140);
+    const user = upsertBotUser({ id: targetId });
+    user.banned = banned;
+    user.banReason = banned ? reason || 'Аккаунт ограничен администрацией.' : undefined;
+    addAdminLog(admin.id, banned ? 'ban' : 'unban', reason || (banned ? 'Блокировка' : 'Разблокировка'), targetId);
     flushDbNow();
-    addAdminLog(admin.id, banned ? 'ban' : 'unban', reason || (banned ? 'Заблокирован' : 'Разблокирован'), targetId);
-    res.json({ ok: true, banned: target.banned, banReason: target.banReason || '' });
+    res.json({ ok: true, banned: user.banned });
   });
 
-  app.post('/api/admin/payments/:payload/approve', async (req, res) => {
+  app.post('/api/admin/payments/:payload/credit', (req, res) => {
     const admin = requireAdmin(req, res);
     if (!admin) return;
     const payload = String(req.params.payload || '').trim();
-    const result = creditUserDeposit(payload);
-    if (!result.payment) {
-      res.status(404).json({ error: 'Платёж не найден.' });
+    const result = creditTonDeposit(payload, 'admin');
+    if (!result.credited) {
+      res.status(400).json({ error: 'Заявка не найдена или уже зачислена.' });
       return;
     }
     addAdminLog(
       admin.id,
-      'approve_payment',
-      `Подтверждён платёж ${result.payment.method.toUpperCase()} +${result.payment.amount} ★ (${payload})`,
-      result.payment.telegramId
+      'manual_ton_credit',
+      `Подтверждён TON-платёж ${result.payment?.rubAmount} ₽ (${result.payment?.tonAmount} TON)`,
+      result.payment?.telegramId
     );
-    if (result.credited && result.payment.telegramId && result.user) {
-      await telegramApi('sendMessage', {
-        chat_id: result.payment.telegramId,
-        text: `✅ Пополнение подтверждено!\nЗачислено: +${result.payment.amount} ★\nБаланс: ${result.user.stars} ★`,
-      }).catch(() => {});
-    }
-    res.json({ ok: true, credited: result.credited, payment: result.payment });
+    res.json({ ok: true, payment: result.payment });
   });
 
-  // =========================================================================
-  // Telegram Bot Updates (webhook + long polling)
-  // =========================================================================
-  async function handleStartMessage(chatId: number) {
-    const webAppUrl = (process.env.WEBAPP_URL || process.env.APP_URL || '').trim();
-    const channelUrl = (process.env.TELEGRAM_CHANNEL_URL || 'https://t.me/NewsEasyGames').trim();
-
-    const inlineKeyboard: Array<Array<Record<string, unknown>>> = [];
-    if (webAppUrl.startsWith('https://')) {
-      inlineKeyboard.push([
-        {
-          text: '🎮 Открыть EasyGames',
-          web_app: { url: webAppUrl },
-        },
-      ]);
-    }
-    inlineKeyboard.push([{ text: 'Канал EasyGames', url: channelUrl }]);
-
-    try {
-      await telegramApi('sendMessage', {
-        chat_id: chatId,
-        text:
-          '❄️ EasyGames — Telegram-игры и коллекционные подарки.\n\n' +
-          'Внутри: Апгрейдер (NFT и подарки TG), Ракетка, Плинко, Гифтопад, MineSlot, Мины, Башня и Дорога подарков.\n' +
-          'Доступны рейкбек 1%, кешбэк 5% и пополнение через Telegram Stars и TON.',
-        reply_markup: { inline_keyboard: inlineKeyboard },
-      });
-    } catch {
-      // ignore transient errors
-    }
-  }
-
-  async function processUpdate(update: Record<string, unknown>) {
-    // 1. Telegram Stars pre_checkout_query (must answer within 10s!)
-    const preCheckout = update?.pre_checkout_query as {
-      id?: string;
-      from?: { id?: number; first_name?: string; username?: string };
-      currency?: string;
-      total_amount?: number;
-      invoice_payload?: string;
-    } | undefined;
-    if (preCheckout?.id) {
-      const payload = String(preCheckout.invoice_payload || '');
-      const db = getDb();
-      const known = db.payments[payload];
-      const userId = preCheckout.from?.id;
-      const user = userId ? getBotUser(userId) : null;
-      const isCurrencyValid = preCheckout.currency === 'XTR';
-      const isPayloadValid = Boolean(known || payload.startsWith('eg_stars_'));
-      const isNotBanned = !user?.banned;
-      const isAmountValid = !known || Number(preCheckout.total_amount) === known.amount;
-
-      const ok = isCurrencyValid && isPayloadValid && isNotBanned && isAmountValid;
-      let errorMessage = 'Платёж устарел. Попробуйте создать счёт заново.';
-      if (!isNotBanned) errorMessage = 'Ваш аккаунт заблокирован.';
-      else if (!isCurrencyValid) errorMessage = 'Поддерживается только оплата в Telegram Stars (XTR).';
-
-      await telegramApi('answerPreCheckoutQuery', {
-        pre_checkout_query_id: preCheckout.id,
-        ok,
-        error_message: ok ? undefined : errorMessage,
-      }).catch(() => {});
-      return;
-    }
-
-    const message = update?.message as {
-      chat?: { id?: number };
-      from?: { id?: number; first_name?: string; username?: string };
-      text?: string;
-      successful_payment?: {
-        invoice_payload?: string;
-        total_amount?: number;
-        currency?: string;
-        telegram_payment_charge_id?: string;
-      };
-    } | undefined;
-
-    // Auto-register ANY real bot user on message so they appear in admin & leaderboard
-    if (message?.from?.id) {
-      upsertBotUser({
-        id: message.from.id,
-        firstName: message.from.first_name,
-        username: message.from.username,
-      });
-    }
-
-    // 2. Successful Telegram Stars payment — persist & credit server-side immediately!
-    if (message?.successful_payment?.invoice_payload) {
-      const sp = message.successful_payment;
-      const payload = String(sp.invoice_payload);
-      const amount = Math.max(0, Math.round(Number(sp.total_amount) || 0));
-      const chargeId = sp.telegram_payment_charge_id;
-      const payerId = message.from?.id || message.chat?.id;
-      const db = getDb();
-
-      if (!db.payments[payload]) {
-        db.payments[payload] = {
-          payload,
-          telegramId: payerId,
-          method: 'stars',
-          amount,
-          status: 'paid',
-          telegramChargeId: chargeId,
-          createdAt: Date.now(),
-          paidAt: Date.now(),
-        };
-      } else if (!db.payments[payload].telegramId && payerId) {
-        db.payments[payload].telegramId = payerId;
-      }
-
-      const result = creditUserDeposit(payload, chargeId);
-      if (message.chat?.id) {
-        const balanceLine = result.user ? `\nТекущий баланс: ${result.user.stars} ★` : '';
-        await telegramApi('sendMessage', {
-          chat_id: message.chat.id,
-          text: `✅ Оплата получена! Зачислено +${amount} ★ на баланс EasyGames.${balanceLine}`,
-        }).catch(() => {});
-      }
-      return;
-    }
-
-    const chatId = message?.chat?.id;
-    const text = typeof message?.text === 'string' ? message.text.trim() : '';
-    if (chatId && text.startsWith('/start')) {
-      await handleStartMessage(chatId);
-    }
-  }
-
-  // Telegram webhook (handles /start, pre_checkout_query, successful_payment)
-  app.post('/api/telegram/webhook', async (req, res) => {
-    res.sendStatus(200);
-    if (!getBotToken()) return;
-    if (req.body && typeof req.body === 'object') {
-      await processUpdate(req.body as Record<string, unknown>);
-    }
-  });
-
-  // Automatic long polling when no webhook is active
-  async function startBotPolling() {
-    const token = getBotToken();
-    if (!token || process.env.TELEGRAM_WEBHOOK_ONLY === 'true') return;
-    try {
-      const info = (await telegramApi('getWebhookInfo')) as {
-        ok?: boolean;
-        result?: { url?: string };
-      } | null;
-      if (info?.ok && info.result?.url) {
-        return;
-      }
-    } catch {
-      // continue
-    }
-
-    let offset = 0;
-    let active = true;
-    const pollLoop = async () => {
-      while (active) {
-        try {
-          const data = (await telegramApi('getUpdates', {
-            offset,
-            timeout: 20,
-            allowed_updates: ['message', 'pre_checkout_query'],
-          })) as {
-            ok?: boolean;
-            error_code?: number;
-            result?: Array<Record<string, unknown> & { update_id: number }>;
-          } | null;
-
-          if (!data?.ok) {
-            if (data?.error_code === 409) {
-              active = false;
-              return;
-            }
-            await new Promise((r) => setTimeout(r, 4000));
-            continue;
-          }
-
-          for (const upd of data.result || []) {
-            offset = upd.update_id + 1;
-            await processUpdate(upd);
-          }
-        } catch {
-          await new Promise((r) => setTimeout(r, 4000));
-        }
-      }
-    };
-
-    void pollLoop();
-    console.log('EasyGames Telegram bot polling started');
-  }
-
-  void startBotPolling();
-
-  if (isProduction) {
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      const indexHtml = path.join(distDir, 'index.html');
-      if (fs.existsSync(indexHtml)) {
-        res.sendFile(indexHtml);
-      } else {
-        res.status(404).send('Build output not found');
-      }
-    });
-  } else {
+  // Serve Vite in dev or dist/ in prod
+  if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    if (fs.existsSync(distPath)) {
+      app.use(express.static(distPath));
+      app.get(/^(?!\/api\/).*/, (_req, res) => {
+        res.sendFile(path.join(distPath, 'index.html'));
+      });
+    }
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`EasyGames server running at http://localhost:${PORT}`);
+    console.log(`EasyGames server running on http://localhost:${PORT}`);
+    console.log(`TON deposit address: ${getTonAddress()}`);
+    console.log(`Channel: ${getChannelUsername()}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start server:', err);
+  console.error('Fatal server startup error:', err);
   process.exit(1);
 });

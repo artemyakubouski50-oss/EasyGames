@@ -1,76 +1,128 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Clock, Gift, Sparkles, Star, Zap } from 'lucide-react';
+import { Clock, Gift, PackageOpen, Sparkles, TrendingDown, TrendingUp } from 'lucide-react';
 import { CASES_CATALOG } from '../../data/catalog';
 import {
   formatDurationMs,
   formatRub,
-  formatStars,
+  formatTon,
   getDailyCaseRemainingMs,
   rollCasePrize,
-  starsToRub,
-  starsToTon,
+  rubToTon,
 } from '../../game/rules';
-import type { CaseConfig, GiftPrize, MarketRates } from '../../types/game';
+import { openServerDailyCase } from '../../lib/api';
+import type { CaseConfig, GiftPrize, MarketRates, PlayerState } from '../../types/game';
 import { playClickSound, playLoseSound, playWinSound } from '../../utils/audio';
 import { triggerHaptic } from '../../utils/storage';
 import { GiftEmojiBadge, rarityStyles } from '../GameArtwork';
 
 interface CasesTabProps {
-  stars: number;
-  rates: MarketRates;
+  balanceRub: number;
   lastDailyCaseAt: number | null;
   soundEnabled: boolean;
-  onOpenCases: (caseConfig: CaseConfig, wonPrizes: GiftPrize[]) => void;
+  rates: MarketRates;
+  authenticated: boolean;
+  onApplyResult: (gameTitle: string, delta: number, detail: string) => void;
+  onWinGift: (prize: GiftPrize) => void;
+  onProfileSync: (profile: PlayerState) => void;
+  onOpenWallet: () => void;
 }
 
-const QUANTITIES = [1, 2, 3, 5] as const;
+type SpinMode = 'slow' | 'instant';
 
 export const CasesTab: React.FC<CasesTabProps> = ({
-  stars,
-  rates,
+  balanceRub,
   lastDailyCaseAt,
   soundEnabled,
-  onOpenCases,
+  rates,
+  authenticated,
+  onApplyResult,
+  onWinGift,
+  onProfileSync,
+  onOpenWallet,
 }) => {
-  const [now, setNow] = useState(() => Date.now());
-  const [spinMode, setSpinMode] = useState<'instant' | 'slow'>('slow');
-  const [quantity, setQuantity] = useState<number>(1);
-  const [openingCase, setOpeningCase] = useState<CaseConfig | null>(null);
+  const [selectedCase, setSelectedCase] = useState<CaseConfig | null>(null);
+  const [spinMode, setSpinMode] = useState<SpinMode>('slow');
+  const [openQty, setOpenQty] = useState<number>(1);
+  const [opening, setOpening] = useState(false);
   const [reelItems, setReelItems] = useState<GiftPrize[]>([]);
-  const [offsetPx, setOffsetPx] = useState(0);
-  const [isSpinning, setIsSpinning] = useState(false);
+  const [reelOffset, setReelOffset] = useState(0);
   const [wonPrizes, setWonPrizes] = useState<GiftPrize[]>([]);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const spinTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
     return () => {
-      window.clearInterval(id);
       if (spinTimerRef.current) window.clearTimeout(spinTimerRef.current);
     };
   }, []);
 
-  const dailyRemainMs = getDailyCaseRemainingMs(lastDailyCaseAt, now);
+  const dailyRemaining = getDailyCaseRemainingMs(lastDailyCaseAt, nowMs);
 
-  const startOpen = (cfg: CaseConfig) => {
-    if (isSpinning) return;
-    const effectiveQty = cfg.isDaily ? 1 : quantity;
-    const totalCost = cfg.price * effectiveQty;
-    if (cfg.isDaily && dailyRemainMs > 0) return;
-    if (!cfg.isDaily && stars < totalCost) return;
+  const openCase = async (caseCfg: CaseConfig) => {
+    if (opening) return;
+    setStatusError(null);
 
-    const winners = Array.from({ length: effectiveQty }, () => rollCasePrize(cfg));
-    setOpeningCase(cfg);
+    if (caseCfg.isDaily) {
+      if (dailyRemaining > 0) return;
+      if (!authenticated) {
+        setStatusError('Откройте приложение через @EasyGameesBot для ежедневного кейса.');
+        return;
+      }
+      setOpening(true);
+      try {
+        const res = await openServerDailyCase();
+        onProfileSync(res.profile);
+        const found = caseCfg.prizes.find((p) => p.id === res.prizeId) || caseCfg.prizes[0];
+        setWonPrizes([found]);
+        if (found.priceRub > 0) {
+          playWinSound(soundEnabled);
+          triggerHaptic('success');
+        } else {
+          playLoseSound(soundEnabled);
+        }
+      } catch (err) {
+        setStatusError(err instanceof Error ? err.message : 'Не удалось открыть кейс.');
+      } finally {
+        setOpening(false);
+      }
+      return;
+    }
+
+    const totalCost = caseCfg.priceRub * openQty;
+    if (balanceRub < totalCost) {
+      setStatusError('Недостаточно средств на балансе. Пополните счёт в TON.');
+      return;
+    }
+
+    setOpening(true);
     setWonPrizes([]);
+    onApplyResult(`Кейс «${caseCfg.name}»`, -totalCost, `${openQty} шт. за ${formatRub(totalCost)}`);
     playClickSound(soundEnabled);
-    triggerHaptic('light');
 
-    const finalize = () => {
-      setIsSpinning(false);
+    const winners: GiftPrize[] = Array.from({ length: openQty }, () => rollCasePrize(caseCfg));
+
+    const finishOpen = () => {
+      let cashSum = 0;
+      for (const prize of winners) {
+        if (prize.isCashOnly) {
+          cashSum += prize.priceRub;
+        } else {
+          onWinGift(prize);
+        }
+      }
+      if (cashSum > 0) {
+        onApplyResult(`Кейс «${caseCfg.name}»`, cashSum, `Выигрыш деньгами (+${formatRub(cashSum)})`);
+      }
       setWonPrizes(winners);
-      onOpenCases(cfg, winners);
-      const totalValue = winners.reduce((s, w) => s + w.starsValue, 0);
-      if (totalValue > 0) {
+      setOpening(false);
+      const best = Math.max(...winners.map((w) => w.priceRub));
+      if (best >= caseCfg.priceRub) {
         playWinSound(soundEnabled);
         triggerHaptic('success');
       } else {
@@ -78,291 +130,351 @@ export const CasesTab: React.FC<CasesTabProps> = ({
       }
     };
 
-    if (spinMode === 'instant') {
-      finalize();
+    if (spinMode === 'instant' || openQty > 1) {
+      spinTimerRef.current = window.setTimeout(finishOpen, 180);
       return;
     }
 
-    // Slow animated reel displaying the first won item
-    const items: GiftPrize[] = [];
-    for (let i = 0; i < 34; i++) {
-      items.push(cfg.prizes[Math.floor(Math.random() * cfg.prizes.length)]);
-    }
-    const targetIdx = 26;
-    items[targetIdx] = winners[0];
-
-    setReelItems(items);
-    setOffsetPx(0);
-    setIsSpinning(true);
+    // Smooth single-item horizontal reel with real 3D NFT & TG images
+    const strip: GiftPrize[] = Array.from({ length: 34 }, () => {
+      const idx = Math.floor(Math.random() * caseCfg.prizes.length);
+      return caseCfg.prizes[idx];
+    });
+    const winningIdx = 26;
+    strip[winningIdx] = winners[0];
+    setReelItems(strip);
+    setReelOffset(0);
 
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        setOffsetPx(targetIdx * 116 - 140);
+        setReelOffset(winningIdx * 108 - 110);
       });
     });
 
-    spinTimerRef.current = window.setTimeout(() => {
-      spinTimerRef.current = null;
-      finalize();
-    }, 3200);
+    spinTimerRef.current = window.setTimeout(finishOpen, 3200);
   };
 
   return (
-    <div className="flex flex-col gap-5">
-      {/* Header + Controls */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+    <div className="flex flex-col gap-5 pb-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-display text-2xl font-extrabold tracking-tight text-[#0B2342]">
-            Кейсы и NFT подарки
-          </h2>
-          <p className="mt-1 text-xs font-medium text-[#506A8E] sm:text-sm">
-            Реальные подарки Telegram · курс 1 ★ ≈ {rates.starsRubRate.toFixed(2)} ₽ · 1 TON ≈ {Math.round(rates.tonRubRate).toLocaleString('ru-RU')} ₽
+          <h1 className="font-display text-2xl font-extrabold text-[#0B2342]">Кейсы EasyGames</h1>
+          <p className="text-xs font-medium text-[#506A8E]">
+            Реальные подарки Telegram и NFT с актуальным курсом в ₽ и TON
           </p>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Spin speed toggle */}
-          <div className="flex rounded-xl border border-[#D4E3FA] bg-white p-1">
-            <button
-              type="button"
-              disabled={isSpinning}
-              onClick={() => setSpinMode('instant')}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
-                spinMode === 'instant' ? 'bg-[#1D6FE2] text-white' : 'text-[#506A8E]'
-              }`}
-            >
-              <Zap className="h-3.5 w-3.5" />
-              <span>Моментально</span>
-            </button>
-            <button
-              type="button"
-              disabled={isSpinning}
-              onClick={() => setSpinMode('slow')}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
-                spinMode === 'slow' ? 'bg-[#0B2342] text-white' : 'text-[#506A8E]'
-              }`}
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>Медленно</span>
-            </button>
-          </div>
-
-          {/* Quantity selector */}
-          <div className="flex rounded-xl border border-[#D4E3FA] bg-white p-1">
-            {QUANTITIES.map((q) => (
-              <button
-                key={q}
-                type="button"
-                disabled={isSpinning}
-                onClick={() => setQuantity(q)}
-                className={`rounded-lg px-2.5 py-1.5 text-xs font-extrabold tabular-nums transition ${
-                  quantity === q ? 'bg-[#1D6FE2] text-white' : 'text-[#506A8E]'
-                }`}
-              >
-                ×{q}
-              </button>
-            ))}
-          </div>
+        <div className="inline-flex items-center gap-1.5 rounded-xl border border-[#CFE2FC] bg-white px-3 py-1.5 text-xs font-bold text-[#1558BD] tabular-nums shadow-xs">
+          <Sparkles className="h-3.5 w-3.5" />
+          1 TON ≈ {Math.round(rates.tonRubRate)} ₽
         </div>
       </div>
 
-      {/* Active Opening Panel */}
-      {openingCase && (
-        <section className="overflow-hidden rounded-[26px] border border-[#BFD8FB] bg-white p-4 shadow-lg sm:p-5">
-          <div className="mb-3 flex items-center justify-between">
-            <h3 className="font-display text-base font-extrabold text-[#0B2342]">
-              {openingCase.name}
-              {wonPrizes.length > 1 && <span className="ml-1.5 text-xs font-bold text-[#1D6FE2]">×{wonPrizes.length}</span>}
-            </h3>
-            {!isSpinning && (
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+        {CASES_CATALOG.map((caseCfg) => {
+          const isDaily = Boolean(caseCfg.isDaily);
+          const locked = isDaily && dailyRemaining > 0;
+          const previewPrizes = caseCfg.prizes.slice(0, 4);
+
+          return (
+            <button
+              key={caseCfg.id}
+              type="button"
+              onClick={() => {
+                setSelectedCase(caseCfg);
+                setWonPrizes([]);
+                setReelItems([]);
+                setOpenQty(1);
+                setStatusError(null);
+              }}
+              className="group relative flex flex-col overflow-hidden rounded-[24px] border border-[#CFE2FC] bg-white p-4 text-left shadow-[0_12px_28px_-18px_rgba(11,35,66,0.3)] transition hover:-translate-y-0.5 hover:border-[#60A5FA]"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <span
+                    className="inline-block rounded-lg px-2 py-0.5 text-[10px] font-extrabold text-white"
+                    style={{ background: `linear-gradient(90deg, ${caseCfg.accentFrom}, ${caseCfg.accentTo})` }}
+                  >
+                    {caseCfg.tag}
+                  </span>
+                  <h3 className="mt-2 font-display text-lg font-extrabold text-[#0B2342]">
+                    {caseCfg.name}
+                  </h3>
+                  <p className="text-xs font-medium text-[#506A8E]">{caseCfg.subtitle}</p>
+                </div>
+
+                <div className="shrink-0 rounded-xl bg-[#EEF5FF] px-3 py-1.5 text-right">
+                  {isDaily ? (
+                    locked ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#506A8E] tabular-nums">
+                        <Clock className="h-3.5 w-3.5" />
+                        {formatDurationMs(dailyRemaining)}
+                      </span>
+                    ) : (
+                      <span className="text-xs font-extrabold text-emerald-700">Бесплатно</span>
+                    )
+                  ) : (
+                    <>
+                      <p className="text-sm font-extrabold text-[#0B2342] tabular-nums">
+                        {formatRub(caseCfg.priceRub)}
+                      </p>
+                      <p className="text-[10px] font-bold text-[#1558BD] tabular-nums">
+                        {formatTon(rubToTon(caseCfg.priceRub, rates.tonRubRate))}
+                      </p>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="mt-4 flex items-center gap-2 overflow-hidden">
+                {previewPrizes.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-[#DCEAFE] bg-[#F5F9FF] p-1"
+                  >
+                    <GiftEmojiBadge
+                      prizeId={p.id}
+                      image={p.image}
+                      icon={p.icon}
+                      emoji={p.emoji}
+                      alt={p.name}
+                      size="md"
+                    />
+                  </div>
+                ))}
+                <div className="ml-auto inline-flex items-center gap-1 text-xs font-extrabold text-[#1D6FE2]">
+                  <PackageOpen className="h-4 w-4" />
+                  Открыть
+                </div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Case opening modal */}
+      {selectedCase && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[#0B2342]/50 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={selectedCase.name}
+        >
+          <div className="flex max-h-[94vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-[28px] border border-[#CFE2FC] bg-[#F5F9FF] shadow-2xl animate-pop-in sm:rounded-[28px]">
+            <header className="flex items-center justify-between border-b border-[#D8E7FC] bg-white px-5 py-3.5">
+              <div>
+                <h2 className="font-display text-lg font-extrabold text-[#0B2342]">
+                  {selectedCase.name}
+                </h2>
+                <p className="text-xs font-medium text-[#506A8E]">{selectedCase.subtitle}</p>
+              </div>
               <button
                 type="button"
-                onClick={() => {
-                  setOpeningCase(null);
-                  setWonPrizes([]);
-                }}
-                className="text-xs font-bold text-[#1D6FE2] hover:underline"
+                disabled={opening}
+                onClick={() => setSelectedCase(null)}
+                className="rounded-xl bg-[#EEF4FC] px-3 py-1.5 text-xs font-extrabold text-[#0B2342] hover:bg-[#DCEAFF]"
               >
-                Скрыть
+                Закрыть
               </button>
-            )}
-          </div>
+            </header>
 
-          {spinMode === 'slow' && reelItems.length > 0 && (isSpinning || wonPrizes.length === 1) && (
-            <div className="relative overflow-hidden rounded-2xl border border-[#C6DDFB] bg-gradient-to-b from-[#EFF6FF] to-[#DBEAFE] py-3">
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute bottom-0 top-0 left-1/2 z-10 w-0.5 -translate-x-1/2 bg-[#F59E0B] shadow-[0_0_12px_#F59E0B]"
-              />
-              <div
-                className="flex gap-2 px-2"
-                style={{
-                  transform: `translateX(-${offsetPx}px)`,
-                  transition: isSpinning ? 'transform 3100ms cubic-bezier(0.08, 0.85, 0.14, 1)' : 'none',
-                }}
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+              {/* Spin reel */}
+              {opening && spinMode === 'slow' && openQty === 1 && reelItems.length > 0 && (
+                <div className="relative mb-4 overflow-hidden rounded-2xl border-2 border-[#1D6FE2] bg-white py-3 shadow-inner">
+                  <div className="pointer-events-none absolute inset-y-0 left-1/2 z-10 w-0.5 -translate-x-1/2 bg-[#F59E0B]" />
+                  <div
+                    className="flex gap-2 px-4 transition-transform duration-[3000ms] ease-[cubic-bezier(0.12,0.8,0.2,1)]"
+                    style={{ transform: `translateX(-${reelOffset}px)` }}
+                  >
+                    {reelItems.map((item, idx) => (
+                      <div
+                        key={idx}
+                        className="flex w-[100px] shrink-0 flex-col items-center rounded-xl border border-[#DCEAFE] bg-[#F6FAFF] p-2"
+                      >
+                        <GiftEmojiBadge
+                          prizeId={item.id}
+                          image={item.image}
+                          icon={item.icon}
+                          emoji={item.emoji}
+                          alt={item.name}
+                          size="lg"
+                        />
+                        <span className="mt-1 truncate text-[10px] font-bold text-[#0B2342]">
+                          {item.name}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Won prizes showcase */}
+              {wonPrizes.length > 0 && (
+                <div className="mb-4 rounded-2xl border border-[#93C5FD] bg-white p-4 shadow-sm">
+                  <p className="mb-3 text-center text-xs font-extrabold uppercase tracking-wide text-[#1D6FE2]">
+                    {wonPrizes.length === 1 ? 'Вы выиграли' : `Выпало предметов: ${wonPrizes.length}`}
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-3">
+                    {wonPrizes.map((w, idx) => {
+                      const style = rarityStyles(w.rarity);
+                      return (
+                        <div
+                          key={`${w.id}-${idx}`}
+                          className={`flex flex-col items-center rounded-2xl border px-4 py-3 ${style.bgClass} ${style.glowClass}`}
+                        >
+                          <GiftEmojiBadge
+                            prizeId={w.id}
+                            image={w.image}
+                            icon={w.icon}
+                            emoji={w.emoji}
+                            alt={w.name}
+                            size={wonPrizes.length === 1 ? 'xl' : 'lg'}
+                          />
+                          <span className="mt-2 text-xs font-extrabold text-[#0B2342]">{w.name}</span>
+                          <span className="text-[11px] font-bold text-[#1558BD] tabular-nums">
+                            {formatRub(w.priceRub)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {statusError && (
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
+                  <span>{statusError}</span>
+                  {statusError.includes('Пополните') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCase(null);
+                        onOpenWallet();
+                      }}
+                      className="rounded-lg bg-[#0098EA] px-2.5 py-1 text-[11px] font-extrabold text-white"
+                    >
+                      Пополнить TON
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Controls */}
+              {!selectedCase.isDaily && (
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#D4E3FA] bg-white p-3.5">
+                  <div className="flex items-center gap-1.5">
+                    {([1, 2, 3, 5] as const).map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        disabled={opening}
+                        onClick={() => setOpenQty(q)}
+                        className={`rounded-lg px-2.5 py-1.5 text-xs font-extrabold tabular-nums transition ${
+                          openQty === q
+                            ? 'bg-[#1D6FE2] text-white'
+                            : 'bg-[#EEF4FC] text-[#0B2342] hover:bg-[#DCEAFF]'
+                        }`}
+                      >
+                        ×{q}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={opening}
+                      onClick={() => setSpinMode('slow')}
+                      className={`rounded-lg px-2.5 py-1.5 text-xs font-bold ${
+                        spinMode === 'slow' ? 'bg-[#0B2342] text-white' : 'bg-[#EEF4FC] text-[#0B2342]'
+                      }`}
+                    >
+                      Анимация
+                    </button>
+                    <button
+                      type="button"
+                      disabled={opening}
+                      onClick={() => setSpinMode('instant')}
+                      className={`rounded-lg px-2.5 py-1.5 text-xs font-bold ${
+                        spinMode === 'instant' ? 'bg-[#0B2342] text-white' : 'bg-[#EEF4FC] text-[#0B2342]'
+                      }`}
+                    >
+                      Быстро
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={
+                  opening ||
+                  (selectedCase.isDaily && dailyRemaining > 0) ||
+                  (!selectedCase.isDaily && balanceRub < selectedCase.priceRub * openQty)
+                }
+                onClick={() => openCase(selectedCase)}
+                className="mb-5 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#1D6FE2] px-4 py-3 text-sm font-extrabold text-white shadow-md transition hover:bg-[#1558BD] disabled:bg-[#9FB5CE]"
               >
-                {reelItems.map((item, idx) => {
-                  const style = rarityStyles(item.rarity);
+                <Gift className="h-4 w-4" />
+                {selectedCase.isDaily ? (
+                  dailyRemaining > 0 ? (
+                    <span className="tabular-nums">Через {formatDurationMs(dailyRemaining)}</span>
+                  ) : (
+                    <span>Открыть бесплатный кейс</span>
+                  )
+                ) : (
+                  <span className="tabular-nums">
+                    {opening
+                      ? 'Открываем...'
+                      : `Открыть ×${openQty} · ${formatRub(selectedCase.priceRub * openQty)} (${formatTon(
+                          rubToTon(selectedCase.priceRub * openQty, rates.tonRubRate)
+                        )})`}
+                  </span>
+                )}
+              </button>
+
+              {/* Case contents with live NFT trend */}
+              <p className="mb-2 text-xs font-extrabold text-[#0B2342]">Содержимое кейса</p>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {selectedCase.prizes.map((p) => {
+                  const style = rarityStyles(p.rarity);
+                  const trend = rates.giftTrends[p.id] || 0;
                   return (
                     <div
-                      key={idx}
-                      className={`flex h-28 w-[108px] shrink-0 flex-col items-center justify-center rounded-xl border p-2 text-center ${style.bgClass}`}
+                      key={p.id}
+                      className={`flex flex-col items-center rounded-2xl border p-2.5 text-center ${style.bgClass}`}
                     >
-                      <GiftEmojiBadge emoji={item.emoji} size="lg" />
-                      <span className="mt-1.5 line-clamp-1 text-[10px] font-bold text-[#0B2342]">
-                        {item.name}
+                      <GiftEmojiBadge
+                        prizeId={p.id}
+                        image={p.image}
+                        icon={p.icon}
+                        emoji={p.emoji}
+                        alt={p.name}
+                        size="lg"
+                      />
+                      <span className="mt-1.5 line-clamp-1 text-xs font-extrabold text-[#0B2342]">
+                        {p.name}
                       </span>
-                      <span className="text-[10px] font-extrabold text-[#92400E] tabular-nums">
-                        {item.starsValue} ★
+                      <span className="text-[11px] font-bold text-[#1558BD] tabular-nums">
+                        {formatRub(p.priceRub)}
                       </span>
+                      {trend !== 0 && (
+                        <span
+                          className={`mt-0.5 inline-flex items-center gap-0.5 text-[10px] font-bold tabular-nums ${
+                            trend > 0 ? 'text-emerald-600' : 'text-rose-600'
+                          }`}
+                        >
+                          {trend > 0 ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
+                          {trend > 0 ? `+${trend}%` : `${trend}%`}
+                        </span>
+                      )}
                     </div>
                   );
                 })}
               </div>
             </div>
-          )}
-
-          {wonPrizes.length > 0 && (
-            <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3 animate-pop-in">
-              {wonPrizes.map((prize, i) => {
-                const style = rarityStyles(prize.rarity);
-                return (
-                  <div
-                    key={`${prize.id}-${i}`}
-                    className={`flex items-center justify-between gap-3 rounded-2xl border p-3.5 ${style.bgClass} ${style.glowClass}`}
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <GiftEmojiBadge emoji={prize.emoji} size="lg" />
-                      <div className="min-w-0">
-                        <p className="text-[10px] font-bold text-[#506A8E]">{style.label}</p>
-                        <p className="truncate font-display text-sm font-extrabold text-[#0B2342]">
-                          {prize.name}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="shrink-0 text-right tabular-nums">
-                      <p className="inline-flex items-center gap-1 text-xs font-extrabold text-[#92400E]">
-                        <Star className="h-3.5 w-3.5 fill-[#F59E0B] text-[#F59E0B]" />
-                        {formatStars(prize.starsValue)}
-                      </p>
-                      <p className="text-[10px] font-semibold text-[#506A8E]">
-                        {formatRub(starsToRub(prize.starsValue, rates.starsRubRate))}
-                      </p>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
+          </div>
+        </div>
       )}
-
-      {/* Case Grid */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {CASES_CATALOG.map((cfg) => {
-          const effectiveQty = cfg.isDaily ? 1 : quantity;
-          const totalCost = cfg.price * effectiveQty;
-          const lockedDaily = Boolean(cfg.isDaily && dailyRemainMs > 0);
-          const cantAfford = !cfg.isDaily && stars < totalCost;
-          const disabled = isSpinning || lockedDaily || cantAfford;
-          const maxPrize = Math.max(...cfg.prizes.map((p) => p.starsValue));
-
-          return (
-            <article
-              key={cfg.id}
-              className="frost-card flex flex-col justify-between gap-4 overflow-hidden rounded-[26px] border border-[#CBE0FD] bg-white p-4 shadow-sm sm:p-5"
-            >
-              {/* Top hero banner inside card */}
-              <div
-                className="relative flex flex-col gap-3 overflow-hidden rounded-2xl p-4 text-white"
-                style={{
-                  background: `linear-gradient(135deg, ${cfg.accentFrom}, ${cfg.accentTo})`,
-                }}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <span className="inline-block rounded-lg border border-white/30 bg-white/15 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide backdrop-blur-xs">
-                      {cfg.tag || 'CASE'}
-                    </span>
-                    <h3 className="mt-2 font-display text-lg font-extrabold">{cfg.name}</h3>
-                    <p className="text-xs font-medium text-sky-100/90">{cfg.subtitle}</p>
-                  </div>
-                  <div className="text-right tabular-nums">
-                    <p className="text-[10px] font-bold text-sky-100/80">Макс. дроп</p>
-                    <p className="font-display text-base font-extrabold text-[#FDE047]">
-                      {formatStars(maxPrize)} ★
-                    </p>
-                    {maxPrize > 0 && (
-                      <p className="text-[10px] font-semibold text-sky-100/85">
-                        {formatRub(starsToRub(maxPrize, rates.starsRubRate))}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                {/* Real gift previews strip */}
-                <div className="flex gap-1.5 overflow-x-auto pt-1 no-scrollbar">
-                  {cfg.prizes.map((p) => (
-                    <div
-                      key={p.id}
-                      className="flex min-w-[54px] shrink-0 flex-col items-center rounded-xl border border-white/25 bg-white/15 px-1.5 py-1.5 text-center backdrop-blur-xs"
-                    >
-                      <GiftEmojiBadge emoji={p.emoji} size="md" />
-                      <span className="mt-0.5 text-[9px] font-extrabold tabular-nums text-white">
-                        {p.starsValue} ★
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-3">
-                <div className="text-xs text-[#506A8E] tabular-nums">
-                  {cfg.isDaily ? (
-                    <span className="font-semibold">1 раз в 24 часа</span>
-                  ) : (
-                    <span>
-                      <strong className="text-[#0B2342]">{formatRub(starsToRub(totalCost, rates.starsRubRate))}</strong>{' '}
-                      · {starsToTon(totalCost, rates)} TON
-                    </span>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => startOpen(cfg)}
-                  className={`flex min-h-[46px] items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-xs font-extrabold transition ${
-                    lockedDaily
-                      ? 'bg-[#E6F0FF] text-[#3C5C84]'
-                      : cantAfford
-                        ? 'bg-[#E5EDF8] text-[#8399B7]'
-                        : 'bg-[#1D6FE2] text-white shadow-[0_8px_18px_-8px_rgba(29,111,226,0.7)] hover:bg-[#1558BD] active:scale-[0.98]'
-                  }`}
-                >
-                  {lockedDaily ? (
-                    <>
-                      <Clock className="h-4 w-4" />
-                      <span className="tabular-nums">Через {formatDurationMs(dailyRemainMs)}</span>
-                    </>
-                  ) : cfg.isDaily ? (
-                    <>
-                      <Gift className="h-4 w-4" />
-                      <span>Открыть</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>Открыть {effectiveQty > 1 ? `×${effectiveQty}` : ''}</span>
-                      <Star className="h-3.5 w-3.5 fill-amber-300 text-amber-300" />
-                      <span className="tabular-nums">{formatStars(totalCost)}</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </article>
-          );
-        })}
-      </div>
     </div>
   );
 };

@@ -1,228 +1,207 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowDownLeft,
+  ArrowUpRight,
   Check,
   Copy,
   ExternalLink,
-  History,
-  Lock,
   RefreshCw,
-  Send,
-  Star,
+  ShieldCheck,
   Wallet,
   X,
 } from 'lucide-react';
-import { MIN_BET_STARS, formatRub, formatStars, starsToRub, starsToTon } from '../game/rules';
-import { safeJsonFetch } from '../lib/api';
-import type { MarketRates, PaymentItem } from '../types/game';
+import {
+  MIN_DEPOSIT_RUB,
+  TREASURY_TON_ADDRESS,
+  formatRub,
+  formatTon,
+  isValidTonAddress,
+  rubToTon,
+} from '../game/rules';
+import {
+  checkTonDepositStatus,
+  createTonDepositIntent,
+  saveTonWalletApi,
+} from '../lib/api';
+import type { MarketRates, PaymentItem, PlayerState } from '../types/game';
+import { openExternalLink } from '../utils/storage';
 
 interface WalletModalProps {
-  stars: number;
+  initialTab: 'deposit' | 'withdraw';
+  balanceRub: number;
+  tonWallet: string;
   rates: MarketRates;
   payments: PaymentItem[];
-  onRefreshMe: () => Promise<void> | void;
-  onCreditLocalFallback: (amount: number, detail: string) => void;
-  isTelegramAuth: boolean;
+  treasuryAddress: string;
+  authenticated: boolean;
+  onRefreshMe: () => Promise<void>;
+  onProfileSync: (profile: PlayerState) => void;
   onClose: () => void;
 }
 
-interface StarsInvoiceResponse {
-  configured?: boolean;
-  invoiceUrl?: string;
-  payload?: string;
-  amount?: number;
-  sentToChat?: boolean;
-  error?: string;
-}
-
-interface TonIntent {
-  configured: boolean;
-  payload?: string;
-  address?: string;
-  tonAmount: number;
-  rubAmount: number;
-  stars: number;
-  comment: string;
-  tonkeeperUrl?: string;
-  walletUrl?: string;
-  error?: string;
-}
-
-const PRESETS = [10, 50, 100, 250, 500, 1000];
+const RUB_PRESETS = [100, 300, 500, 1000, 2500];
 
 export const WalletModal: React.FC<WalletModalProps> = ({
-  stars,
+  initialTab,
+  balanceRub,
+  tonWallet,
   rates,
   payments,
+  treasuryAddress,
+  authenticated,
   onRefreshMe,
-  onCreditLocalFallback,
-  isTelegramAuth,
+  onProfileSync,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'deposit' | 'history' | 'withdraw'>('deposit');
-  const [method, setMethod] = useState<'stars' | 'crypto'>('stars');
-  const [amount, setAmount] = useState(50);
+  const [tab, setTab] = useState<'deposit' | 'withdraw'>(initialTab);
+  const [amountRub, setAmountRub] = useState(300);
+  const [walletDraft, setWalletDraft] = useState(tonWallet);
+  const [walletBusy, setWalletBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [starsInvoice, setStarsInvoice] = useState<{ url: string; payload: string; amount: number } | null>(null);
-  const [tonIntent, setTonIntent] = useState<TonIntent | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  const safeAmount = Math.max(MIN_BET_STARS, Math.round(amount || MIN_BET_STARS));
-  const rubPreview = starsToRub(safeAmount, rates.starsRubRate);
-  const tonPreview = starsToTon(safeAmount, rates);
+  const [tonIntent, setTonIntent] = useState<{
+    payload: string;
+    address: string;
+    tonAmount: number;
+    rubAmount: number;
+    comment: string;
+    tonkeeperUrl: string;
+    walletUrl: string;
+  } | null>(null);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
+    setWalletDraft(tonWallet);
+  }, [tonWallet]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
-  const copyText = (value: string, key: string) => {
+  const effectiveAddress = treasuryAddress || TREASURY_TON_ADDRESS;
+  const tonEquivalent = rubToTon(balanceRub, rates.tonRubRate);
+  const depositTonPreview = rubToTon(Math.max(MIN_DEPOSIT_RUB, amountRub || 0), rates.tonRubRate);
+
+  const copyText = (key: string, value: string) => {
     navigator.clipboard?.writeText(value).catch(() => {});
     setCopiedKey(key);
-    window.setTimeout(() => setCopiedKey(null), 1500);
+    window.setTimeout(() => setCopiedKey(null), 1600);
   };
 
-  const checkInvoiceOnce = async (payload: string, silent = false): Promise<boolean> => {
-    if (!silent) setChecking(true);
-    const resp = await safeJsonFetch<{
-      found?: boolean;
-      paid?: boolean;
-      newlyCredited?: boolean;
-      status?: string;
-      amount?: number;
-      balance?: number;
-    }>(`/api/payments/status/${encodeURIComponent(payload)}`);
-    if (!silent) setChecking(false);
-
-    if (resp.ok && resp.data?.paid && resp.data.amount && resp.data.amount > 0) {
-      if (isTelegramAuth) {
-        await onRefreshMe();
-      } else if (resp.data.newlyCredited) {
-        onCreditLocalFallback(resp.data.amount, `Telegram Stars (+${resp.data.amount} ★)`);
-      }
-      setStatusMsg(`Оплата подтверждена! Зачислено +${formatStars(resp.data.amount)} ★.`);
-      setErrorMsg(null);
-      setStarsInvoice(null);
-      return true;
-    }
-
-    if (!silent) {
-      setStatusMsg('Оплата ещё не подтверждена Telegram. Если вы уже оплатили, подождите 5–10 секунд и нажмите ещё раз.');
-    }
-    return false;
-  };
-
-  const pollInvoicePayment = async (payload: string) => {
-    for (let i = 0; i < 15; i++) {
-      await new Promise((r) => setTimeout(r, 2000));
-      const paid = await checkInvoiceOnce(payload, true);
-      if (paid) return true;
-    }
-    return false;
-  };
-
-  const handleCreateStarsInvoice = async (sendToChat = false) => {
-    if (safeAmount < MIN_BET_STARS) {
-      setErrorMsg(`Минимальное пополнение — ${MIN_BET_STARS} ★.`);
+  const handleSaveWallet = async () => {
+    setError(null);
+    setInfo(null);
+    const trimmed = walletDraft.trim();
+    if (trimmed && !isValidTonAddress(trimmed)) {
+      setError('Неверный формат адреса TON. Пример: UQ... или EQ... (48 символов).');
       return;
     }
-    setBusy(true);
-    setErrorMsg(null);
-    setStatusMsg(null);
-    const resp = await safeJsonFetch<StarsInvoiceResponse>('/api/payments/stars-invoice', {
-      method: 'POST',
-      body: JSON.stringify({ amount: safeAmount, sendToChat }),
-    });
-    setBusy(false);
-
-    if (!resp.ok || !resp.data?.invoiceUrl || !resp.data?.payload) {
-      setErrorMsg(resp.error || resp.data?.error || 'Не удалось создать счёт Telegram Stars.');
+    if (!authenticated) {
+      setError('Откройте приложение через Telegram-бота @EasyGameesBot для привязки кошелька.');
       return;
     }
-
-    const { invoiceUrl, payload, sentToChat } = resp.data;
-    setStarsInvoice({ url: invoiceUrl, payload, amount: safeAmount });
-
-    if (sendToChat) {
-      setStatusMsg(
-        sentToChat
-          ? 'Счёт отправлен в чат с ботом! После оплаты нажмите «Проверить оплату».'
-          : 'Ссылка на оплату готова. Откройте её в Telegram и после оплаты нажмите «Проверить оплату».'
-      );
-      return;
-    }
-
-    const tg = window.Telegram?.WebApp;
-    if (tg?.openInvoice) {
-      try {
-        tg.openInvoice(invoiceUrl, async (status) => {
-          if (status === 'paid') {
-            setStatusMsg('Оплата получена, зачисляем звёзды...');
-            const credited = await pollInvoicePayment(payload);
-            if (!credited) {
-              setStatusMsg('Платёж принят Telegram. Нажмите «Проверить оплату» или перезайдите через минуту.');
-            }
-          } else if (status === 'cancelled') {
-            setErrorMsg('Оплата отменена.');
-          } else if (status === 'failed') {
-            setErrorMsg('Не удалось провести оплату. Попробуйте кнопку «Отправить счёт в чат бота».');
-          }
-        });
-      } catch {
-        setStatusMsg('Откройте ссылку оплаты ниже или отправьте счёт в чат бота.');
-      }
-    } else {
-      setStatusMsg('Счёт Telegram Stars создан! Откройте ссылку оплаты в Telegram:');
+    setWalletBusy(true);
+    try {
+      const res = await saveTonWalletApi(trimmed);
+      onProfileSync(res.profile);
+      setInfo(trimmed ? 'Ваш TON-кошелёк успешно привязан к аккаунту!' : 'Кошелёк отвязан.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось сохранить кошелёк.');
+    } finally {
+      setWalletBusy(false);
     }
   };
 
   const handleCreateTonIntent = async () => {
-    setBusy(true);
-    setErrorMsg(null);
-    setStatusMsg(null);
-    const resp = await safeJsonFetch<TonIntent>('/api/payments/ton-intent', {
-      method: 'POST',
-      body: JSON.stringify({ amount: safeAmount }),
-    });
-    setBusy(false);
-    if (!resp.ok || !resp.data) {
-      setErrorMsg(resp.error || 'Не удалось сформировать счёт в крипте.');
+    setError(null);
+    setInfo(null);
+    if (amountRub < MIN_DEPOSIT_RUB) {
+      setError(`Минимальное пополнение — ${MIN_DEPOSIT_RUB} ₽.`);
       return;
     }
-    setTonIntent(resp.data);
-    if (!resp.data.configured && resp.data.error) {
-      setErrorMsg(resp.data.error);
-    } else {
-      setStatusMsg('Отправьте точную сумму с комментарием. После проверки администратором звёзды будут зачислены.');
+    const trimmedWallet = walletDraft.trim();
+    if (trimmedWallet && !isValidTonAddress(trimmedWallet)) {
+      setError('Проверьте адрес вашего TON-кошелька (UQ... или EQ...).');
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await createTonDepositIntent(amountRub, trimmedWallet || undefined);
+      setTonIntent(res);
+      setInfo(
+        'Реквизиты созданы. Нажмите «Оплатить в Tonkeeper», переведите точную сумму с комментарием, затем нажмите «Проверить перевод TON».'
+      );
+      if (authenticated) {
+        onRefreshMe().catch(() => {});
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Не удалось создать счёт TON. Проверьте подключение сервера.'
+      );
+    } finally {
+      setBusy(false);
     }
   };
+
+  const handleCheckTonPayment = async (payloadToCheck?: string) => {
+    const targetPayload = payloadToCheck || tonIntent?.payload;
+    if (!targetPayload) return;
+    setError(null);
+    setInfo(null);
+    setChecking(true);
+    try {
+      const res = await checkTonDepositStatus(targetPayload);
+      if (res.paid) {
+        if (res.profile) {
+          onProfileSync(res.profile);
+        } else {
+          await onRefreshMe();
+        }
+        setInfo(
+          res.newlyCredited
+            ? `Оплата подтверждена в сети TON! Начислено +${formatRub(res.rubAmount || amountRub)}.`
+            : 'Этот перевод уже подтверждён и зачислен на баланс.'
+        );
+      } else {
+        setInfo(res.message || 'Перевод пока не виден в блокчейне TON. Подождите 15–30 секунд.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ошибка проверки транзакции TON.');
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const pendingPayments = payments.filter((p) => p.status === 'pending').slice(0, 4);
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-[#0B2342]/45 p-0 backdrop-blur-xs sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Кошелёк и пополнение"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      aria-label="Кошелёк TON"
     >
-      <div className="flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-t-[28px] border border-[#CFE2FC] bg-[#F5F9FF] shadow-2xl sm:rounded-[28px]">
-        <header className="flex items-center justify-between border-b border-[#D8E7FC] bg-white px-5 py-4">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#1D6FE2] to-[#0B3B8C] text-white">
+      <div className="flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-t-[28px] border border-[#CFE2FC] bg-[#F5F9FF] shadow-2xl animate-pop-in sm:rounded-[28px]">
+        <header className="flex items-center justify-between border-b border-[#D8E7FC] bg-white px-5 py-3.5">
+          <div className="flex items-center gap-2">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#EBF3FF] text-[#1D6FE2]">
               <Wallet className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="font-display text-lg font-extrabold text-[#0B2342]">Кошелёк</h2>
+              <h2 className="font-display text-base font-extrabold text-[#0B2342]">
+                Баланс и пополнение TON
+              </h2>
               <p className="text-[11px] font-semibold text-[#506A8E] tabular-nums">
-                Баланс: {formatRub(starsToRub(stars, rates.starsRubRate))} · {formatStars(stars)} ★
+                {formatRub(balanceRub)} · {formatTon(tonEquivalent)}
               </p>
             </div>
           </div>
@@ -230,329 +209,315 @@ export const WalletModal: React.FC<WalletModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Закрыть кошелёк"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#D4E3FA] bg-[#F1F6FE] text-[#0B2342] hover:bg-[#E3EEFF]"
+            className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#EEF4FC] text-[#0B2342] hover:bg-[#DCEAFF]"
           >
             <X className="h-4 w-4" />
           </button>
         </header>
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-5">
-          <div className="mb-4 grid grid-cols-3 gap-1 rounded-2xl border border-[#DCE8FA] bg-white p-1">
+          {/* Deposit / Withdraw toggle */}
+          <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-[#E6F0FD] p-1">
             <button
               type="button"
               onClick={() => {
                 setTab('deposit');
-                setErrorMsg(null);
-                setStatusMsg(null);
+                setError(null);
               }}
-              className={`rounded-xl py-2.5 text-xs font-extrabold transition ${
-                tab === 'deposit' ? 'bg-[#1D6FE2] text-white shadow-sm' : 'text-[#506A8E]'
+              className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl text-xs font-extrabold transition ${
+                tab === 'deposit' ? 'bg-white text-[#1D6FE2] shadow-xs' : 'text-[#3C5C84]'
               }`}
             >
-              Пополнить
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setTab('history');
-                void onRefreshMe();
-              }}
-              className={`inline-flex items-center justify-center gap-1 rounded-xl py-2.5 text-xs font-extrabold transition ${
-                tab === 'history' ? 'bg-[#1D6FE2] text-white shadow-sm' : 'text-[#506A8E]'
-              }`}
-            >
-              <History className="h-3.5 w-3.5" />
-              История
+              <ArrowDownLeft className="h-4 w-4" />
+              Пополнить (TON)
             </button>
             <button
               type="button"
               onClick={() => {
                 setTab('withdraw');
-                setErrorMsg(null);
-                setStatusMsg(null);
+                setError(null);
               }}
-              className={`inline-flex items-center justify-center gap-1 rounded-xl py-2.5 text-xs font-extrabold transition ${
-                tab === 'withdraw' ? 'bg-[#0B2342] text-white shadow-sm' : 'text-[#506A8E]'
+              className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl text-xs font-extrabold transition ${
+                tab === 'withdraw' ? 'bg-white text-[#0B2342] shadow-xs' : 'text-[#3C5C84]'
               }`}
             >
-              <Lock className="h-3.5 w-3.5" />
+              <ArrowUpRight className="h-4 w-4" />
               Вывод
             </button>
           </div>
 
           {tab === 'withdraw' ? (
-            <div className="flex flex-col items-center gap-3 rounded-2xl border border-[#D4E3FA] bg-white p-6 text-center">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#EEF4FC] text-[#506A8E]">
-                <ArrowDownLeft className="h-7 w-7" />
+            <div className="mt-4 flex flex-col items-center gap-3 rounded-2xl border border-[#D4E3FA] bg-white p-6 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EEF4FC] text-[#506A8E]">
+                <ArrowUpRight className="h-6 w-6" />
               </div>
-              <p className="font-display text-base font-extrabold text-[#0B2342]">
+              <h3 className="font-display text-base font-extrabold text-[#0B2342]">
                 Вывод временно недоступен
-              </p>
-              <p className="text-xs font-medium text-[#506A8E]">
-                Раздел вывода звёзд и подарков находится в разработке и скоро станет доступен.
+              </h3>
+              <p className="max-w-xs text-xs font-medium leading-relaxed text-[#506A8E]">
+                Модуль выплат на привязанный TON-кошелёк находится на финальной настройке.
+                Вы можете заранее привязать свой адрес во вкладке «Пополнить».
               </p>
               <button
                 type="button"
                 disabled
-                className="mt-1 min-h-[44px] w-full rounded-xl bg-[#CBD5E1] px-4 text-sm font-extrabold text-white"
+                className="mt-1 min-h-[44px] w-full rounded-xl bg-[#CBD5E1] px-4 py-2.5 text-sm font-extrabold text-white"
               >
-                Вывести (скоро)
+                Вывод пока недоступен
               </button>
             </div>
-          ) : tab === 'history' ? (
-            <div className="divide-y divide-[#E4EEFC] overflow-hidden rounded-2xl border border-[#D4E3FA] bg-white">
-              {payments.length === 0 ? (
-                <p className="p-6 text-center text-xs font-medium text-[#506A8E]">
-                  История пополнений пока пуста.
-                </p>
-              ) : (
-                payments.map((p) => (
-                  <div key={p.payload} className="flex items-center justify-between gap-2 px-4 py-3 text-xs">
-                    <div>
-                      <p className="font-extrabold text-[#0B2342]">
-                        {p.method === 'stars' ? '⭐ Telegram Stars' : '💎 Крипта (TON)'} · +{formatStars(p.amount)} ★
-                      </p>
-                      <p className="text-[10px] font-medium text-[#506A8E]">
-                        {new Date(p.createdAt).toLocaleString('ru-RU')}
-                      </p>
-                    </div>
-                    <span
-                      className={`rounded-lg px-2 py-1 text-[10px] font-bold ${
-                        p.status === 'credited'
-                          ? 'bg-[#DCFCE7] text-[#166534]'
-                          : p.status === 'paid'
-                            ? 'bg-[#DBEAFE] text-[#1E40AF]'
-                            : 'bg-[#FEF3C7] text-[#92400E]'
-                      }`}
-                    >
-                      {p.status === 'credited'
-                        ? 'Зачислено'
-                        : p.status === 'paid'
-                          ? 'Оплачено'
-                          : 'Ожидает'}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
           ) : (
-            <div className="flex flex-col gap-4">
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMethod('stars');
-                    setTonIntent(null);
-                    setErrorMsg(null);
-                    setStatusMsg(null);
-                  }}
-                  className={`flex flex-col items-start gap-1 rounded-2xl border p-3 text-left transition ${
-                    method === 'stars'
-                      ? 'border-[#1D6FE2] bg-white shadow-sm ring-2 ring-[#1D6FE2]/15'
-                      : 'border-[#DCE8FA] bg-white/70 hover:bg-white'
-                  }`}
-                >
-                  <Star className="h-5 w-5 fill-[#F59E0B] text-[#F59E0B]" />
-                  <span className="text-xs font-extrabold text-[#0B2342]">Telegram Stars</span>
-                  <span className="text-[10px] font-semibold text-[#506A8E]">Инвойс от 10 ★</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMethod('crypto');
-                    setStarsInvoice(null);
-                    setErrorMsg(null);
-                    setStatusMsg(null);
-                  }}
-                  className={`flex flex-col items-start gap-1 rounded-2xl border p-3 text-left transition ${
-                    method === 'crypto'
-                      ? 'border-[#1D6FE2] bg-white shadow-sm ring-2 ring-[#1D6FE2]/15'
-                      : 'border-[#DCE8FA] bg-white/70 hover:bg-white'
-                  }`}
-                >
-                  <Wallet className="h-5 w-5 text-[#1D6FE2]" />
-                  <span className="text-xs font-extrabold text-[#0B2342]">Крипта (TON)</span>
-                  <span className="text-[10px] font-semibold text-[#506A8E]">Tonkeeper / Wallet</span>
-                </button>
+            <div className="mt-4 flex flex-col gap-3.5">
+              {/* Personal linked TON wallet */}
+              <div className="rounded-2xl border border-[#D4E3FA] bg-white p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-[#0B2342]">
+                    Ваш TON-кошелёк (Tonkeeper)
+                  </span>
+                  {tonWallet && (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                      <ShieldCheck className="h-3 w-3" />
+                      Привязан
+                    </span>
+                  )}
+                </div>
+                <div className="mt-2 flex gap-2">
+                  <input
+                    type="text"
+                    value={walletDraft}
+                    onChange={(e) => setWalletDraft(e.target.value)}
+                    placeholder="UQ... или EQ..."
+                    className="min-w-0 flex-1 rounded-xl border border-[#C6DDFB] bg-[#F6FAFF] px-3 py-2 font-mono text-[11px] font-bold text-[#0B2342] outline-none focus:border-[#1D6FE2]"
+                  />
+                  <button
+                    type="button"
+                    disabled={walletBusy}
+                    onClick={handleSaveWallet}
+                    className="shrink-0 rounded-xl bg-[#0B2342] px-3 py-2 text-xs font-extrabold text-white transition hover:bg-[#15345C] disabled:opacity-50"
+                  >
+                    {walletBusy ? '...' : 'Сохранить'}
+                  </button>
+                </div>
+                <p className="mt-1.5 text-[10px] font-medium text-[#506A8E]">
+                  Привязанный адрес помогает автоматически определять ваши переводы и используется для будущих выплат.
+                </p>
               </div>
 
-              <div className="rounded-2xl border border-[#D4E3FA] bg-white p-4">
-                <div className="mb-2 flex items-center justify-between text-xs">
-                  <span className="font-bold text-[#0B2342]">Сумма (от 10 ★)</span>
-                  <span className="font-bold text-[#1558BD] tabular-nums">
-                    ≈ {formatRub(rubPreview)} · {tonPreview} TON
+              {/* Amount selection */}
+              <div className="rounded-2xl border border-[#D4E3FA] bg-white p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-[#0B2342]">Сумма пополнения (₽)</span>
+                  <span className="text-[11px] font-bold text-[#1558BD] tabular-nums">
+                    1 TON ≈ {Math.round(rates.tonRubRate)} ₽
                   </span>
                 </div>
-                <div className="relative">
+
+                <div className="mt-2 flex items-center gap-2">
                   <input
                     type="number"
-                    min={MIN_BET_STARS}
-                    max={100000}
-                    value={amount || ''}
-                    onChange={(e) => setAmount(Math.max(0, Math.round(Number(e.target.value) || 0)))}
+                    min={MIN_DEPOSIT_RUB}
+                    inputMode="numeric"
+                    value={amountRub || ''}
+                    onChange={(e) => setAmountRub(Math.max(0, Math.round(Number(e.target.value) || 0)))}
                     onBlur={() => {
-                      if (amount < MIN_BET_STARS) setAmount(MIN_BET_STARS);
+                      if (amountRub < MIN_DEPOSIT_RUB) setAmountRub(MIN_DEPOSIT_RUB);
                     }}
-                    className="w-full rounded-xl border border-[#C6DDFB] bg-[#F6FAFF] px-3 py-2.5 pr-10 text-base font-extrabold text-[#0B2342] tabular-nums outline-none focus:border-[#1D6FE2] focus:bg-white"
+                    className="w-full rounded-xl border border-[#C6DDFB] bg-[#F6FAFF] px-3 py-2.5 text-base font-extrabold text-[#0B2342] tabular-nums outline-none focus:border-[#1D6FE2]"
                   />
-                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm font-extrabold text-[#F59E0B]">
-                    ★
+                  <span className="shrink-0 rounded-xl bg-[#EFF6FF] px-3 py-2.5 text-xs font-extrabold text-[#1558BD] tabular-nums">
+                    ≈ {formatTon(depositTonPreview)}
                   </span>
                 </div>
-                <div className="mt-2.5 flex flex-wrap gap-1.5">
-                  {PRESETS.map((p) => (
+
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {RUB_PRESETS.map((preset) => (
                     <button
-                      key={p}
+                      key={preset}
                       type="button"
-                      onClick={() => setAmount(p)}
+                      onClick={() => setAmountRub(preset)}
                       className={`rounded-lg px-2.5 py-1.5 text-xs font-bold tabular-nums transition ${
-                        amount === p ? 'bg-[#1D6FE2] text-white' : 'bg-[#EEF4FC] text-[#0B2342] hover:bg-[#DCEAFF]'
+                        amountRub === preset
+                          ? 'bg-[#1D6FE2] text-white'
+                          : 'bg-[#EEF4FC] text-[#0B2342] hover:bg-[#DCEAFF]'
                       }`}
                     >
-                      {p} ★
+                      {preset} ₽
                     </button>
                   ))}
                 </div>
               </div>
 
-              {errorMsg && (
-                <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-xs font-semibold text-[#B91C1C]">
-                  {errorMsg}
+              {!authenticated && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-800">
+                  Для автоматического зачисления откройте EasyGames внутри Telegram-бота @EasyGameesBot — аккаунт привяжется по вашему Telegram ID автоматически.
                 </div>
               )}
 
-              {statusMsg && (
-                <div className="rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-2.5 text-xs font-semibold text-[#1E40AF]">
-                  {statusMsg}
+              {error && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
+                  {error}
+                </div>
+              )}
+              {info && (
+                <div className="rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs font-semibold text-[#0B4A99]">
+                  {info}
                 </div>
               )}
 
-              {method === 'stars' ? (
-                <div className="flex flex-col gap-2">
-                  <button
-                    type="button"
-                    disabled={busy || safeAmount < MIN_BET_STARS}
-                    onClick={() => void handleCreateStarsInvoice(false)}
-                    className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#1D6FE2] px-4 py-3 text-sm font-extrabold text-white shadow-md transition hover:bg-[#1558BD] active:scale-[0.98] disabled:bg-[#9FB5CE]"
-                  >
-                    <Star className="h-4 w-4 fill-amber-300 text-amber-300" />
-                    <span>{busy ? 'Создаём счёт...' : `Оплатить ${formatStars(safeAmount)} ★ в Telegram`}</span>
-                  </button>
+              {/* Generated TON transfer card */}
+              {tonIntent ? (
+                <div className="flex flex-col gap-2.5 rounded-2xl border border-[#BFDBFE] bg-white p-4">
+                  <div className="flex items-center justify-between text-xs font-bold">
+                    <span className="text-[#506A8E]">К переводу</span>
+                    <span className="text-sm font-extrabold text-[#1558BD] tabular-nums">
+                      {tonIntent.tonAmount} TON ({formatRub(tonIntent.rubAmount)})
+                    </span>
+                  </div>
 
-                  {isTelegramAuth && (
-                    <button
-                      type="button"
-                      disabled={busy || safeAmount < MIN_BET_STARS}
-                      onClick={() => void handleCreateStarsInvoice(true)}
-                      className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#CFE2FC] bg-white px-4 text-xs font-bold text-[#1558BD] hover:bg-[#EEF5FF] disabled:opacity-60"
-                    >
-                      <Send className="h-3.5 w-3.5" />
-                      <span>Отправить счёт в чат бота</span>
-                    </button>
-                  )}
-
-                  {starsInvoice && (
-                    <div className="flex flex-col gap-2 rounded-2xl border border-[#CFE2FC] bg-white p-3">
-                      <a
-                        href={starsInvoice.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#0B2342] px-4 text-xs font-extrabold text-white hover:bg-[#153969]"
-                      >
-                        <span>Открыть счёт ({starsInvoice.amount} ★)</span>
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </a>
+                  <div className="rounded-xl bg-[#F4F8FF] p-2.5">
+                    <p className="text-[10px] font-bold uppercase text-[#506A8E]">
+                      Адрес получателя (Tonkeeper)
+                    </p>
+                    <div className="mt-1 flex items-center justify-between gap-2">
+                      <span className="truncate font-mono text-[11px] font-bold text-[#0B2342]">
+                        {tonIntent.address}
+                      </span>
                       <button
                         type="button"
-                        disabled={checking}
-                        onClick={() => void checkInvoiceOnce(starsInvoice.payload)}
-                        className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-4 text-xs font-extrabold text-[#1D6FE2]"
+                        onClick={() => copyText('addr', tonIntent.address)}
+                        className="shrink-0 text-[#1D6FE2]"
+                        aria-label="Скопировать адрес"
                       >
-                        <RefreshCw className={`h-3.5 w-3.5 ${checking ? 'animate-spin' : ''}`} />
-                        <span>{checking ? 'Проверяем...' : 'Проверить оплату'}</span>
+                        {copiedKey === 'addr' ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
                       </button>
                     </div>
-                  )}
-                </div>
-              ) : (
-                <div className="flex flex-col gap-2.5">
+                  </div>
+
+                  <div className="rounded-xl bg-[#F4F8FF] p-2.5">
+                    <p className="text-[10px] font-bold uppercase text-[#506A8E]">
+                      Обязательный комментарий (MEMO)
+                    </p>
+                    <div className="mt-1 flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-extrabold text-[#1558BD]">
+                        {tonIntent.comment}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => copyText('memo', tonIntent.comment)}
+                        className="shrink-0 text-[#1D6FE2]"
+                        aria-label="Скопировать комментарий"
+                      >
+                        {copiedKey === 'memo' ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openExternalLink(tonIntent.tonkeeperUrl)}
+                      className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#0098EA] px-3 py-2 text-xs font-extrabold text-white transition hover:bg-[#0082C8]"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      Tonkeeper
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openExternalLink(tonIntent.walletUrl)}
+                      className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#C6DDFB] bg-[#EEF5FF] px-3 py-2 text-xs font-extrabold text-[#0B2342] hover:bg-[#DCEAFF]"
+                    >
+                      TON Кошелёк
+                    </button>
+                  </div>
+
                   <button
                     type="button"
-                    disabled={busy}
-                    onClick={handleCreateTonIntent}
-                    className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#0B2342] px-4 py-3 text-sm font-extrabold text-white shadow-md transition hover:bg-[#153969] active:scale-[0.98] disabled:bg-[#9FB5CE]"
+                    disabled={checking || !authenticated}
+                    onClick={() => handleCheckTonPayment(tonIntent.payload)}
+                    className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#059669] px-4 py-2.5 text-xs font-extrabold text-white shadow-md transition hover:bg-[#047857] disabled:bg-[#9FB5CE]"
                   >
-                    <Wallet className="h-4 w-4" />
-                    <span>{busy ? 'Формируем счёт...' : `Сформировать перевод · ${tonPreview} TON`}</span>
+                    <RefreshCw className={`h-4 w-4 ${checking ? 'animate-spin' : ''}`} />
+                    {checking ? 'Проверяем блокчейн TON...' : 'Проверить перевод TON'}
                   </button>
 
-                  {tonIntent && (
-                    <div className="flex flex-col gap-2 rounded-2xl border border-[#D4E3FA] bg-white p-3.5 text-xs">
-                      {tonIntent.address && (
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="text-[10px] font-bold uppercase text-[#506A8E]">Адрес TON</p>
-                            <p className="truncate font-mono text-[11px] font-bold text-[#0B2342]">
-                              {tonIntent.address}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => copyText(tonIntent.address!, 'addr')}
-                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#EEF4FC] text-[#1D6FE2]"
-                          >
-                            {copiedKey === 'addr' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                          </button>
-                        </div>
-                      )}
+                  <button
+                    type="button"
+                    onClick={() => setTonIntent(null)}
+                    className="text-xs font-bold text-[#506A8E] hover:text-[#0B2342]"
+                  >
+                    Изменить сумму
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="rounded-xl border border-[#D4E3FA] bg-white px-3.5 py-2.5">
+                    <p className="text-[10px] font-bold uppercase text-[#506A8E]">
+                      Официальный кошелёк приёма TON
+                    </p>
+                    <div className="mt-0.5 flex items-center justify-between gap-2">
+                      <span className="truncate font-mono text-[11px] font-bold text-[#0B2342]">
+                        {effectiveAddress}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => copyText('treasury', effectiveAddress)}
+                        className="shrink-0 text-[#1D6FE2]"
+                        aria-label="Скопировать кошелёк приёма"
+                      >
+                        {copiedKey === 'treasury' ? (
+                          <Check className="h-4 w-4 text-emerald-600" />
+                        ) : (
+                          <Copy className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
 
-                      <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    disabled={busy || amountRub < MIN_DEPOSIT_RUB}
+                    onClick={handleCreateTonIntent}
+                    className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#0098EA] px-4 py-3 text-sm font-extrabold text-white shadow-md transition hover:bg-[#0082C8] active:scale-[0.98] disabled:bg-[#9FB5CE]"
+                  >
+                    <Wallet className="h-4 w-4" />
+                    {busy
+                      ? 'Создаём счёт...'
+                      : `Пополнить ${formatRub(Math.max(MIN_DEPOSIT_RUB, amountRub || 0))} · ≈ ${formatTon(depositTonPreview)}`}
+                  </button>
+                </>
+              )}
+
+              {/* Pending TON deposits quick re-check */}
+              {pendingPayments.length > 0 && (
+                <div className="rounded-2xl border border-[#D4E3FA] bg-white p-3.5">
+                  <p className="text-[11px] font-extrabold text-[#0B2342]">
+                    Ожидают подтверждения ({pendingPayments.length})
+                  </p>
+                  <div className="mt-2 flex flex-col gap-2">
+                    {pendingPayments.map((p) => (
+                      <div
+                        key={p.payload}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-[#F4F8FF] px-3 py-2 text-[11px]"
+                      >
                         <div className="min-w-0">
-                          <p className="text-[10px] font-bold uppercase text-[#506A8E]">Комментарий (обязательно)</p>
-                          <p className="truncate font-mono text-[11px] font-bold text-[#0B2342]">
-                            {tonIntent.comment}
+                          <p className="font-extrabold text-[#0B2342] tabular-nums">
+                            {formatRub(p.rubAmount)} · {p.tonAmount} TON
                           </p>
+                          <p className="truncate font-mono text-[10px] text-[#506A8E]">{p.comment}</p>
                         </div>
                         <button
                           type="button"
-                          onClick={() => copyText(tonIntent.comment, 'memo')}
-                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#EEF4FC] text-[#1D6FE2]"
+                          disabled={checking}
+                          onClick={() => handleCheckTonPayment(p.payload)}
+                          className="shrink-0 rounded-lg bg-[#059669] px-2.5 py-1.5 text-[10px] font-extrabold text-white hover:bg-[#047857] disabled:opacity-50"
                         >
-                          {copiedKey === 'memo' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                          Проверить
                         </button>
                       </div>
-
-                      {tonIntent.tonkeeperUrl && (
-                        <div className="mt-1 grid grid-cols-2 gap-2">
-                          <a
-                            href={tonIntent.tonkeeperUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="flex min-h-[40px] items-center justify-center gap-1 rounded-xl bg-[#0098EA] px-3 text-xs font-extrabold text-white hover:brightness-95"
-                          >
-                            <span>Tonkeeper</span>
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          </a>
-                          {tonIntent.walletUrl && (
-                            <a
-                              href={tonIntent.walletUrl}
-                              className="flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-[#CFE2FC] bg-[#EEF5FF] px-3 text-xs font-extrabold text-[#1558BD] hover:bg-[#DCEAFF]"
-                            >
-                              <span>Wallet / TON</span>
-                              <ExternalLink className="h-3.5 w-3.5" />
-                            </a>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
+                    ))}
+                  </div>
                 </div>
               )}
-
-              <p className="text-center text-[10px] font-medium text-[#647E9F]">
-                Курс: 1 ★ ≈ {rates.starsRubRate.toFixed(2)} ₽ · 1 TON ≈ {Math.round(rates.tonRubRate).toLocaleString('ru-RU')} ₽ ({rates.source === 'live' ? 'онлайн' : 'базовый'})
-              </p>
             </div>
           )}
         </div>

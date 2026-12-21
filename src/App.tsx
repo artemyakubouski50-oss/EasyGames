@@ -1,10 +1,16 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Ban, Box, Flame, Home, Plus, Shield, Star, Trophy, User, Zap } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Flame,
+  Gift,
+  Home,
+  PackageOpen,
+  Plus,
+  Trophy,
+  User,
+  Zap,
+} from 'lucide-react';
 import { AdminPanelModal } from './components/AdminPanelModal';
 import { SecondaryCardArt } from './components/GameArtwork';
-import { SnowOverlay } from './components/SnowOverlay';
-import { SplashScreen } from './components/SplashScreen';
-import { WalletModal } from './components/WalletModal';
 import { GiftDropGame } from './components/games/GiftDropGame';
 import { GiftRoadGame } from './components/games/GiftRoadGame';
 import { MineSlotGame } from './components/games/MineSlotGame';
@@ -13,654 +19,418 @@ import { PlinkoGame } from './components/games/PlinkoGame';
 import { RocketGame } from './components/games/RocketGame';
 import { TowerGame } from './components/games/TowerGame';
 import { UpgraderGame } from './components/games/UpgraderGame';
+import { SnowOverlay } from './components/SnowOverlay';
+import { SplashScreen } from './components/SplashScreen';
 import { CasesTab } from './components/tabs/CasesTab';
 import { LeadersTab } from './components/tabs/LeadersTab';
 import { ProfileTab } from './components/tabs/ProfileTab';
-import { CHANNEL_REWARD_STARS, FAST_GAMES, TOP_GAMES } from './data/catalog';
+import { WalletModal } from './components/WalletModal';
+import { GAMES_CATALOG, resolveGiftImage } from './data/catalog';
 import {
   DEFAULT_MARKET_RATES,
+  TREASURY_TON_ADDRESS,
   applyHistory,
   formatRub,
-  formatStars,
-  starsToRub,
+  formatTon,
+  rubToTon,
 } from './game/rules';
 import {
-  claimCashbackApi,
-  claimRakebackApi,
+  addServerGift,
+  applyServerResult,
+  fetchLeaderboard,
   fetchMe,
-  postGameEvent,
-  safeJsonFetch,
+  resolveApiUrl,
+  saveServerSound,
+  sellServerGift,
 } from './lib/api';
 import type {
-  CaseConfig,
-  GameCatalogItem,
   GameId,
   GiftPrize,
+  LeaderboardEntry,
   MarketRates,
-  NavTab,
   OwnedGift,
   PaymentItem,
   PlayerState,
+  TabId,
 } from './types/game';
 import { playClickSound, playWinSound } from './utils/audio';
 import {
+  createInitialPlayerState,
   initTelegramWebApp,
   loadPlayerState,
   savePlayerState,
   triggerHaptic,
 } from './utils/storage';
 
-function GameTileCard({
-  item,
-  onSelect,
-}: {
-  item: GameCatalogItem;
-  onSelect: (id: GameId) => void;
-}) {
-  const [imgFailed, setImgFailed] = useState(false);
-
-  return (
-    <button
-      type="button"
-      onClick={() => onSelect(item.id)}
-      className="game-tile group relative flex aspect-[3/4] w-full flex-col justify-end overflow-hidden rounded-[22px] text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D6FE2]"
-      style={{
-        background: `linear-gradient(160deg, ${item.accentFrom}, ${item.accentTo})`,
-      }}
-    >
-      <div className="absolute inset-0">
-        {item.image && !imgFailed ? (
-          <img
-            src={item.image}
-            alt={item.title}
-            referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
-            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-          />
-        ) : (
-          <SecondaryCardArt id={item.id} />
-        )}
-      </div>
-
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-[#081C38]/90 via-[#081C38]/50 to-transparent"
-      />
-
-      {item.badge && (
-        <span className="absolute left-2.5 top-2.5 rounded-lg border border-white/35 bg-[#0B2342]/75 px-2 py-0.5 text-[10px] font-extrabold text-white backdrop-blur-xs">
-          {item.badge}
-        </span>
-      )}
-
-      <div className="relative z-10 p-2.5 sm:p-3.5">
-        <p className="font-display text-[13px] font-extrabold leading-tight text-white drop-shadow-xs sm:text-base">
-          {item.title}
-        </p>
-        <p className="mt-0.5 hidden truncate text-xs font-semibold text-sky-100/90 sm:block">
-          {item.subtitle}
-        </p>
-      </div>
-    </button>
-  );
-}
-
-const NAV_ITEMS: {
-  id: NavTab;
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-}[] = [
-  { id: 'home', label: 'Главная', icon: Home },
-  { id: 'cases', label: 'Кейсы', icon: Box },
-  { id: 'leaders', label: 'Лидеры', icon: Trophy },
-  { id: 'profile', label: 'Профиль', icon: User },
+const NAV_ITEMS: { id: TabId; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: 'home', label: 'Главная', Icon: Home },
+  { id: 'cases', label: 'Кейсы', Icon: PackageOpen },
+  { id: 'leaders', label: 'Лидеры', Icon: Trophy },
+  { id: 'profile', label: 'Профиль', Icon: User },
 ];
 
-export default function App() {
+export function App() {
   const [showSplash, setShowSplash] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    return !new URLSearchParams(window.location.search).has('autostart');
+    if (typeof window === 'undefined') return true;
+    return !window.location.search.includes('autostart=1');
   });
-  const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [activeTab, setActiveTab] = useState<TabId>('home');
   const [activeGame, setActiveGame] = useState<GameId | null>(null);
-  const [showWallet, setShowWallet] = useState(false);
-  const [showAdmin, setShowAdmin] = useState(false);
+  const [walletModalTab, setWalletModalTab] = useState<'deposit' | 'withdraw' | null>(null);
+  const [showAdminModal, setShowAdminModal] = useState(false);
+
   const [player, setPlayer] = useState<PlayerState>(() => loadPlayerState());
-  const [rates, setRates] = useState<MarketRates>(DEFAULT_MARKET_RATES);
+  const [authenticated, setAuthenticated] = useState(false);
   const [payments, setPayments] = useState<PaymentItem[]>([]);
-  const [isTelegramAuth, setIsTelegramAuth] = useState(false);
-  const isTelegramAuthRef = useRef(false);
+  const [treasuryAddress, setTreasuryAddress] = useState(TREASURY_TON_ADDRESS);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
+  const [rates, setRates] = useState<MarketRates>(DEFAULT_MARKET_RATES);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = useCallback((text: string) => {
+    setToast(text);
+    window.setTimeout(() => {
+      setToast((curr) => (curr === text ? null : curr));
+    }, 2600);
+  }, []);
 
   const refreshMe = useCallback(async () => {
-    const resp = await fetchMe();
-    if (resp.ok && resp.data?.authenticated && resp.data.profile) {
-      isTelegramAuthRef.current = true;
-      setIsTelegramAuth(true);
-      setPlayer(resp.data.profile);
-      setPayments(resp.data.payments || []);
-    } else if (resp.ok && resp.data && !resp.data.authenticated) {
-      isTelegramAuthRef.current = false;
-      setIsTelegramAuth(false);
+    try {
+      const me = await fetchMe();
+      if (me.tonAddress) setTreasuryAddress(me.tonAddress);
+      if (me.authenticated && me.profile) {
+        setAuthenticated(true);
+        setPlayer((prev) => ({
+          ...createInitialPlayerState(),
+          ...prev,
+          ...me.profile,
+        }));
+        setPayments(Array.isArray(me.payments) ? me.payments : []);
+      } else {
+        setAuthenticated(false);
+      }
+    } catch {
+      // Static frontend without backend API or offline
+    }
+  }, []);
+
+  const refreshLeaderboard = useCallback(async () => {
+    setLeaderboardLoading(true);
+    try {
+      const rows = await fetchLeaderboard();
+      setLeaderboard(rows);
+    } catch {
+      // ignore if backend not connected
+    } finally {
+      setLeaderboardLoading(false);
+    }
+  }, []);
+
+  const refreshRates = useCallback(async () => {
+    try {
+      const resp = await fetch(resolveApiUrl('/api/market/rates'));
+      if (resp.ok) {
+        const data = (await resp.json()) as MarketRates;
+        if (typeof data.tonRubRate === 'number' && data.tonRubRate > 10) {
+          setRates(data);
+        }
+      }
+    } catch {
+      // fallback rate remains active
     }
   }, []);
 
   useEffect(() => {
     initTelegramWebApp();
-    void refreshMe();
-
-    fetch('/api/market/rates')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (data && typeof data.tonRubRate === 'number' && typeof data.starsRubRate === 'number') {
-          setRates(data as MarketRates);
-        }
-      })
-      .catch(() => {
-        // fallback stays active
-      });
-  }, [refreshMe]);
+    refreshMe();
+    refreshRates();
+    refreshLeaderboard();
+    const rateTimer = window.setInterval(refreshRates, 5 * 60 * 1000);
+    return () => window.clearInterval(rateTimer);
+  }, [refreshMe, refreshRates, refreshLeaderboard]);
 
   useEffect(() => {
     savePlayerState(player);
   }, [player]);
 
-  const handleTabChange = useCallback(
-    (tab: NavTab) => {
-      setActiveTab(tab);
-      playClickSound(player.soundEnabled);
-      triggerHaptic('light');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    },
-    [player.soundEnabled]
-  );
+  useEffect(() => {
+    if (activeTab === 'leaders') refreshLeaderboard();
+    if (activeTab === 'profile') refreshMe();
+  }, [activeTab, refreshLeaderboard, refreshMe]);
 
   const handleToggleSound = useCallback(() => {
     setPlayer((prev) => {
       const nextSound = !prev.soundEnabled;
-      if (isTelegramAuthRef.current) {
-        void safeJsonFetch('/api/me/preferences', {
-          method: 'POST',
-          body: JSON.stringify({ soundEnabled: nextSound }),
-        });
+      if (authenticated) {
+        saveServerSound(nextSound).catch(() => {});
       }
       return { ...prev, soundEnabled: nextSound };
     });
-  }, []);
+  }, [authenticated]);
 
   const handleApplyResult = useCallback(
     (gameTitle: string, delta: number, detail: string) => {
-      const isBet = delta < 0;
       setPlayer((prev) => {
-        const next = applyHistory(prev, gameTitle, delta, detail);
-        let rakebackAccrued = prev.rakebackAccrued || 0;
-        let cashbackAccrued = prev.cashbackAccrued || 0;
-        let totalWagered = prev.totalWagered || 0;
-        let totalLost = prev.totalLost || 0;
-
-        if (isBet) {
-          const wager = Math.abs(delta);
-          totalWagered += wager;
-          totalLost += wager;
-          rakebackAccrued = Math.round((rakebackAccrued + wager * 0.01) * 100) / 100;
-          cashbackAccrued = Math.round((cashbackAccrued + wager * 0.05) * 100) / 100;
-        } else if (delta > 0) {
-          cashbackAccrued = Math.round(Math.max(0, cashbackAccrued - delta * 0.05) * 100) / 100;
-        }
-
+        const updated = applyHistory(prev, gameTitle, delta, detail);
         return {
-          ...next,
-          gamesPlayed: isBet ? prev.gamesPlayed + 1 : prev.gamesPlayed,
-          totalWagered,
-          totalLost,
-          rakebackAccrued,
-          cashbackAccrued,
+          ...updated,
+          gamesPlayed: delta < 0 && !gameTitle.toLowerCase().includes('кейс') ? prev.gamesPlayed + 1 : prev.gamesPlayed,
+          casesOpened: delta < 0 && gameTitle.toLowerCase().includes('кейс') ? prev.casesOpened + 1 : prev.casesOpened,
         };
       });
 
-      if (isTelegramAuthRef.current) {
-        void postGameEvent({ gameTitle, delta, detail, isBet }).then((resp) => {
-          if (resp.ok && resp.data?.profile) {
-            setPlayer(resp.data.profile);
-          }
-        });
+      if (authenticated) {
+        applyServerResult(gameTitle, delta, detail)
+          .then((serverProfile) => {
+            setPlayer((prev) => ({ ...prev, ...serverProfile }));
+          })
+          .catch((err) => {
+            showToast(err instanceof Error ? err.message : 'Ошибка синхронизации');
+            refreshMe();
+          });
       }
     },
-    []
+    [authenticated, refreshMe, showToast]
   );
 
-  const handleCreditLocalFallback = useCallback(
-    (amount: number, detail: string) => {
-      setPlayer((prev) => applyHistory(prev, 'Пополнение', amount, detail));
-      playWinSound(player.soundEnabled);
-      triggerHaptic('success');
-    },
-    [player.soundEnabled]
-  );
-
-  const handleWinGift = useCallback((prize: GiftPrize, cost: number) => {
-    const owned: OwnedGift = {
-      uid: `g_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      prizeId: prize.id,
-      name: prize.name,
-      rarity: prize.rarity,
-      starsValue: prize.starsValue,
-      icon: prize.icon,
-      emoji: prize.emoji,
-      isNft: prize.isNft,
-      obtainedAt: Date.now(),
-    };
-    setPlayer((prev) => {
-      const withDelta = applyHistory(
-        prev,
-        'Гифтопад',
-        -cost,
-        `${prize.emoji} ${prize.name} (${formatStars(prize.starsValue)} ★)`
-      );
-      const netLoss = Math.max(0, cost - prize.starsValue);
-      return {
-        ...withDelta,
-        gamesPlayed: withDelta.gamesPlayed + 1,
-        totalWagered: (prev.totalWagered || 0) + cost,
-        totalLost: (prev.totalLost || 0) + netLoss,
-        rakebackAccrued: Math.round(((prev.rakebackAccrued || 0) + cost * 0.01) * 100) / 100,
-        cashbackAccrued: Math.round(((prev.cashbackAccrued || 0) + netLoss * 0.05) * 100) / 100,
-        inventory: [owned, ...withDelta.inventory],
+  const handleWinGift = useCallback(
+    (prize: GiftPrize) => {
+      const owned: OwnedGift = {
+        uid: `g_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        prizeId: prize.id,
+        name: prize.name,
+        rarity: prize.rarity,
+        priceRub: prize.priceRub,
+        icon: prize.icon,
+        emoji: prize.emoji,
+        image: resolveGiftImage(prize),
+        isNft: prize.isNft,
+        obtainedAt: Date.now(),
       };
-    });
-
-    if (isTelegramAuthRef.current) {
-      void safeJsonFetch<{ ok: boolean; profile?: PlayerState }>('/api/me/giftdrop', {
-        method: 'POST',
-        body: JSON.stringify({ cost, gift: owned }),
-      }).then((resp) => {
-        if (resp.ok && resp.data?.profile) setPlayer(resp.data.profile);
-      });
-    }
-  }, []);
-
-  const handleUpgradeGiftResult = useCallback(
-    (stakedGift: OwnedGift | null, stakeStars: number, targetGift: GiftPrize, won: boolean) => {
-      setPlayer((prev) => {
-        let inventory = prev.inventory;
-        let nextState: PlayerState = prev;
-        const wagerVal = stakedGift ? stakedGift.starsValue : stakeStars;
-
-        if (stakedGift) {
-          inventory = inventory.filter((g) => g.uid !== stakedGift.uid);
-          nextState = applyHistory(
-            prev,
-            'Апгрейдер',
-            0,
-            `${won ? 'Успех' : 'Мимо'}: ${stakedGift.emoji} ${stakedGift.name} → ${targetGift.emoji} ${targetGift.name}`
-          );
-        } else {
-          nextState = applyHistory(
-            prev,
-            'Апгрейдер',
-            -stakeStars,
-            `${won ? 'Успех' : 'Мимо'}: ${stakeStars} ★ → ${targetGift.emoji} ${targetGift.name}`
-          );
-        }
-
-        if (won) {
-          const newGift: OwnedGift = {
-            uid: `u_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            prizeId: targetGift.id,
-            name: targetGift.name,
-            rarity: targetGift.rarity,
-            starsValue: targetGift.starsValue,
-            icon: targetGift.icon,
-            emoji: targetGift.emoji,
-            isNft: targetGift.isNft,
-            obtainedAt: Date.now(),
-          };
-          inventory = [newGift, ...inventory];
-          nextState = {
-            ...nextState,
-            totalWon: nextState.totalWon + targetGift.starsValue,
-          };
-        }
-
-        const netLoss = won ? 0 : wagerVal;
-        return {
-          ...nextState,
-          gamesPlayed: nextState.gamesPlayed + 1,
-          totalWagered: (prev.totalWagered || 0) + wagerVal,
-          totalLost: (prev.totalLost || 0) + netLoss,
-          rakebackAccrued: Math.round(((prev.rakebackAccrued || 0) + wagerVal * 0.01) * 100) / 100,
-          cashbackAccrued: Math.round(((prev.cashbackAccrued || 0) + netLoss * 0.05) * 100) / 100,
-          inventory,
-        };
-      });
-
-      if (isTelegramAuthRef.current) {
-        void safeJsonFetch<{ ok: boolean; profile?: PlayerState }>('/api/me/upgrade', {
-          method: 'POST',
-          body: JSON.stringify({
-            stakedGiftUid: stakedGift?.uid || null,
-            stakeStars,
-            won,
-            targetGift: {
-              prizeId: targetGift.id,
-              name: targetGift.name,
-              rarity: targetGift.rarity,
-              starsValue: targetGift.starsValue,
-              icon: targetGift.icon,
-              emoji: targetGift.emoji,
-              isNft: targetGift.isNft,
-            },
-          }),
-        }).then((resp) => {
-          if (resp.ok && resp.data?.profile) setPlayer(resp.data.profile);
-        });
+      setPlayer((prev) => ({
+        ...prev,
+        inventory: [owned, ...prev.inventory].slice(0, 80),
+      }));
+      if (authenticated) {
+        addServerGift(owned)
+          .then((profile) => setPlayer((prev) => ({ ...prev, ...profile })))
+          .catch(() => {});
       }
     },
-    []
+    [authenticated]
   );
-
-  const handleOpenCases = useCallback((caseConfig: CaseConfig, wonPrizes: GiftPrize[]) => {
-    setPlayer((prev) => {
-      const qty = wonPrizes.length;
-      const totalCost = caseConfig.isDaily ? 0 : caseConfig.price * qty;
-      const starsWon = wonPrizes
-        .filter((p) => p.isStarsOnly || caseConfig.isDaily)
-        .reduce((s, p) => s + p.starsValue, 0);
-      const totalWonVal = wonPrizes.reduce((s, p) => s + p.starsValue, 0);
-      const newGifts: OwnedGift[] = wonPrizes
-        .filter((p) => !p.isStarsOnly && !caseConfig.isDaily)
-        .map((p, i) => ({
-          uid: `c_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
-          prizeId: p.id,
-          name: p.name,
-          rarity: p.rarity,
-          starsValue: p.starsValue,
-          icon: p.icon,
-          emoji: p.emoji,
-          isNft: p.isNft,
-          obtainedAt: Date.now(),
-        }));
-
-      const netDelta = starsWon - totalCost;
-      const summary = wonPrizes.map((p) => `${p.emoji} ${p.name}`).slice(0, 3).join(', ');
-      const base = applyHistory(prev, caseConfig.name, netDelta, summary);
-      const netLoss = Math.max(0, totalCost - totalWonVal);
-      return {
-        ...base,
-        casesOpened: prev.casesOpened + qty,
-        totalWagered: (prev.totalWagered || 0) + totalCost,
-        totalLost: (prev.totalLost || 0) + netLoss,
-        rakebackAccrued: Math.round(((prev.rakebackAccrued || 0) + totalCost * 0.01) * 100) / 100,
-        cashbackAccrued: Math.round(((prev.cashbackAccrued || 0) + netLoss * 0.05) * 100) / 100,
-        lastDailyCaseAt: caseConfig.isDaily ? Date.now() : prev.lastDailyCaseAt,
-        inventory: [...newGifts, ...base.inventory],
-      };
-    });
-
-    if (isTelegramAuthRef.current) {
-      void safeJsonFetch<{ ok: boolean; profile?: PlayerState }>('/api/me/cases', {
-        method: 'POST',
-        body: JSON.stringify({
-          isDaily: Boolean(caseConfig.isDaily),
-          caseName: caseConfig.name,
-          priceEach: caseConfig.price,
-          prizes: wonPrizes,
-        }),
-      }).then((resp) => {
-        if (resp.ok && resp.data?.profile) setPlayer(resp.data.profile);
-      });
-    }
-  }, []);
-
-  const handleChannelVerified = useCallback(
-    (serverProfile?: PlayerState) => {
-      if (serverProfile) {
-        setPlayer(serverProfile);
-      } else {
-        setPlayer((prev) => {
-          if (prev.channelRewardClaimed) return prev;
-          const next = applyHistory(
-            prev,
-            'Подписка на канал',
-            CHANNEL_REWARD_STARS,
-            'Подписка @NewsEasyGames подтверждена'
-          );
-          return {
-            ...next,
-            channelSubscribed: true,
-            channelRewardClaimed: true,
-          };
-        });
-      }
-      playWinSound(player.soundEnabled);
-      triggerHaptic('success');
-    },
-    [player.soundEnabled]
-  );
-
-  const handleClaimRakeback = useCallback(async (): Promise<string | null> => {
-    if (isTelegramAuthRef.current) {
-      const resp = await claimRakebackApi();
-      if (!resp.ok) return resp.error || 'Не удалось забрать рейкбек.';
-      if (resp.data?.profile) setPlayer(resp.data.profile);
-      playWinSound(player.soundEnabled);
-      triggerHaptic('success');
-      return `Зачислен рейкбек +${resp.data?.claimed || 0} ★!`;
-    }
-    const claimable = Math.floor(player.rakebackAccrued || 0);
-    if (claimable < 1) return 'Минимум для вывода — 1 ★.';
-    setPlayer((prev) => ({
-      ...applyHistory(prev, 'Рейкбек (1%)', claimable, `Начислен рейкбек +${claimable} ★`),
-      rakebackAccrued: Math.round(((prev.rakebackAccrued || 0) - claimable) * 100) / 100,
-    }));
-    playWinSound(player.soundEnabled);
-    return `Зачислен рейкбек +${claimable} ★!`;
-  }, [player.rakebackAccrued, player.soundEnabled]);
-
-  const handleClaimCashback = useCallback(async (): Promise<string | null> => {
-    if (isTelegramAuthRef.current) {
-      const resp = await claimCashbackApi();
-      if (!resp.ok) return resp.error || 'Не удалось забрать кешбэк.';
-      if (resp.data?.profile) setPlayer(resp.data.profile);
-      playWinSound(player.soundEnabled);
-      triggerHaptic('success');
-      return `Зачислен кешбэк +${resp.data?.claimed || 0} ★!`;
-    }
-    const claimable = Math.floor(player.cashbackAccrued || 0);
-    if (claimable < 1) return 'Минимум для вывода — 1 ★.';
-    setPlayer((prev) => ({
-      ...applyHistory(prev, 'Кешбэк (5%)', claimable, `Возврат кешбэка +${claimable} ★`),
-      cashbackAccrued: Math.round(((prev.cashbackAccrued || 0) - claimable) * 100) / 100,
-    }));
-    playWinSound(player.soundEnabled);
-    return `Зачислен кешбэк +${claimable} ★!`;
-  }, [player.cashbackAccrued, player.soundEnabled]);
 
   const handleSellGift = useCallback(
-    (gift: OwnedGift) => {
+    async (uid: string) => {
+      if (authenticated) {
+        try {
+          const res = await sellServerGift(uid);
+          setPlayer((prev) => ({ ...prev, ...res.profile }));
+          playWinSound(player.soundEnabled);
+          showToast(`Подарок продан: +${formatRub(res.soldValue)}`);
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Не удалось продать подарок');
+        }
+        return;
+      }
       setPlayer((prev) => {
-        const remaining = prev.inventory.filter((item) => item.uid !== gift.uid);
-        const base = applyHistory(prev, 'Продажа подарка', gift.starsValue, `${gift.emoji} ${gift.name}`);
+        const target = prev.inventory.find((i) => i.uid === uid);
+        if (!target) return prev;
         return {
-          ...base,
-          inventory: remaining,
+          ...applyHistory(prev, 'Продажа подарка', target.priceRub, target.name),
+          inventory: prev.inventory.filter((i) => i.uid !== uid),
         };
       });
-      if (isTelegramAuthRef.current) {
-        void safeJsonFetch<{ ok: boolean; profile?: PlayerState }>('/api/me/sell-gift', {
-          method: 'POST',
-          body: JSON.stringify({ uid: gift.uid }),
-        }).then((resp) => {
-          if (resp.ok && resp.data?.profile) setPlayer(resp.data.profile);
-        });
-      }
-      playClickSound(player.soundEnabled);
-      triggerHaptic('light');
     },
-    [player.soundEnabled]
+    [authenticated, player.soundEnabled, showToast]
   );
 
-  const openGame = useCallback(
-    (id: GameId) => {
-      setActiveGame(id);
-      playClickSound(player.soundEnabled);
-      triggerHaptic('light');
-    },
-    [player.soundEnabled]
-  );
+  const bestGames = GAMES_CATALOG.filter((g) => g.section === 'best');
+  const fastGames = GAMES_CATALOG.filter((g) => g.section === 'fast');
+  const tonBalance = rubToTon(player.balanceRub, rates.tonRubRate);
 
-  // Clean ban screen if admin banned this Telegram user
-  if (player.banned) {
+  if (showSplash) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F1F6FE] p-6">
-        <div className="frost-card flex max-w-sm flex-col items-center gap-3 rounded-[28px] p-8 text-center">
-          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[#FEE2E2] text-[#DC2626]">
-            <Ban className="h-8 w-8" />
-          </div>
-          <h1 className="font-display text-xl font-extrabold text-[#0B2342]">
-            Аккаунт заблокирован
-          </h1>
-          <p className="text-xs font-medium text-[#506A8E]">
-            {player.banReason || 'Доступ к EasyGames ограничен администратором.'}
-          </p>
-        </div>
-      </div>
+      <SplashScreen
+        onDone={() => {
+          playClickSound(player.soundEnabled);
+          setShowSplash(false);
+        }}
+      />
     );
   }
 
-  const balanceRub = starsToRub(player.stars, rates.starsRubRate);
-
   return (
-    <div className="relative min-h-screen overflow-x-hidden pb-24 md:pb-12">
+    <div className="relative min-h-screen bg-gradient-to-b from-[#F5FAFF] via-[#EFF6FF] to-[#E5F0FF] text-[#0B2342]">
       <SnowOverlay />
-      {showSplash && <SplashScreen onDone={() => setShowSplash(false)} />}
 
-      {/* Sticky white-blue header with dual RUB + Stars balance and '+' top-up */}
-      <header className="sticky top-0 z-30 border-b border-[#D6E5FA] bg-white/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-2.5 sm:gap-4 sm:px-6">
+      {/* Top header */}
+      <header className="sticky top-0 z-30 border-b border-[#D8E7FC] bg-white/90 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4">
           <button
             type="button"
-            onClick={() => handleTabChange('home')}
-            className="flex shrink-0 items-center gap-2 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D6FE2]"
+            onClick={() => {
+              setActiveTab('home');
+              playClickSound(player.soundEnabled);
+            }}
+            className="flex shrink-0 items-center gap-2"
           >
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#2B82F6] to-[#0D46A0] shadow-sm">
-              <svg viewBox="0 0 64 64" className="h-5 w-5" aria-hidden="true">
-                <path d="M14 18h20v7H22v6h10v7H22v6h12v7H14V18Z" fill="#FFFFFF" />
-                <path
-                  d="M40 25c0-4 3-7 7-7h5v7h-4c-1 0-1 1-1 2v10c0 1 0 2 1 2h4v-6h-3v-6h10v16c0 4-3 7-7 7h-5c-4 0-7-3-7-7V25Z"
-                  fill="#AEE3FF"
-                />
-              </svg>
-            </span>
-            <span className="font-display text-lg font-extrabold tracking-tight text-[#0B2342] sm:text-xl">
-              Easy<span className="text-[#1D6FE2]">Games</span>
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#1D6FE2] to-[#38BDF8] text-white shadow-md">
+              <Gift className="h-5 w-5" />
+            </div>
+            <span className="font-display text-lg font-extrabold tracking-tight text-[#0B2342]">
+              EasyGames
             </span>
           </button>
 
-          {/* Desktop navigation */}
-          <nav
-            aria-label="Основная навигация"
-            className="hidden items-center gap-1 rounded-2xl border border-[#DCE8FA] bg-[#F1F6FE] p-1 md:flex"
-          >
-            {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+          {/* Desktop nav */}
+          <nav aria-label="Основная навигация" className="hidden items-center gap-1 md:flex">
+            {NAV_ITEMS.map(({ id, label, Icon }) => {
               const active = activeTab === id;
               return (
                 <button
                   key={id}
                   type="button"
-                  onClick={() => handleTabChange(id)}
-                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-                    active
-                      ? 'bg-white text-[#1D6FE2] shadow-xs'
-                      : 'text-[#506A8E] hover:text-[#0B2342]'
+                  onClick={() => {
+                    setActiveTab(id);
+                    playClickSound(player.soundEnabled);
+                  }}
+                  className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
+                    active ? 'bg-[#EBF3FF] text-[#1D6FE2]' : 'text-[#506A8E] hover:bg-[#F3F8FF]'
                   }`}
                 >
                   <Icon className="h-4 w-4" />
-                  <span>{label}</span>
+                  {label}
                 </button>
               );
             })}
           </nav>
 
-          {/* Admin button (ONLY for verified Telegram ID 8424948291) + Dual currency balance */}
-          <div className="flex shrink-0 items-center gap-2">
-            {player.isAdmin && (
-              <button
-                type="button"
-                onClick={() => setShowAdmin(true)}
-                aria-label="Админ-панель"
-                className="flex h-10 items-center gap-1 rounded-xl bg-[#0B2342] px-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-[#153969]"
-              >
-                <Shield className="h-4 w-4" />
-                <span className="hidden sm:inline">Админ</span>
-              </button>
-            )}
-
-            <div className="flex shrink-0 items-center gap-1.5 rounded-2xl border border-[#CFE2FC] bg-[#F4F8FF] p-1 pl-2.5 sm:gap-2 sm:pl-3">
-              <button
-                type="button"
-                onClick={() => setShowWallet(true)}
-                aria-label="Открыть кошелёк"
-                className="flex items-center gap-2 text-left tabular-nums"
-              >
-                <span className="text-xs font-extrabold text-[#1558BD] sm:text-sm">
-                  {formatRub(balanceRub)}
-                </span>
-                <span className="h-3.5 w-px bg-[#CFE2FC]" aria-hidden="true" />
-                <span className="inline-flex items-center gap-1 text-xs font-extrabold text-[#92400E] sm:text-sm">
-                  <Star className="h-3.5 w-3.5 fill-[#F59E0B] text-[#F59E0B]" />
-                  <span>{formatStars(player.stars)}</span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowWallet(true)}
-                aria-label="Пополнить баланс"
-                className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#1D6FE2] text-white shadow-sm transition hover:bg-[#1558BD] active:scale-95"
-              >
-                <Plus className="h-4 w-4 stroke-[2.8]" />
-              </button>
-            </div>
+          {/* Balance pill: ₽ | TON | + */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setWalletModalTab('deposit')}
+              aria-label="Открыть кошелёк TON"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#CFE2FC] bg-[#F4F8FF] px-3 text-xs font-extrabold text-[#0B2342] tabular-nums transition hover:border-[#60A5FA]"
+            >
+              <span>{formatRub(player.balanceRub)}</span>
+              <span className="text-[#93C5FD]">|</span>
+              <span className="text-[#1558BD]">{formatTon(tonBalance)}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setWalletModalTab('deposit')}
+              aria-label="Пополнить баланс TON"
+              className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#0098EA] text-white shadow-sm transition hover:bg-[#0082C8] active:scale-95"
+            >
+              <Plus className="h-5 w-5" />
+            </button>
           </div>
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="relative z-10 mx-auto max-w-6xl px-4 pt-5 sm:px-6 sm:pt-7">
-        {activeTab === 'home' && (
-          <div className="flex flex-col gap-6 sm:gap-7">
-            <section aria-labelledby="top-games-heading" className="flex flex-col gap-3">
-              <div className="flex items-center gap-2">
-                <Flame className="h-5 w-5 fill-[#1D6FE2] text-[#1D6FE2]" />
-                <h2
-                  id="top-games-heading"
-                  className="font-display text-lg font-extrabold tracking-tight text-[#0B2342] sm:text-xl"
-                >
-                  Лучшие игры
-                </h2>
-              </div>
+      {/* Toast notification */}
+      {toast && (
+        <div className="fixed bottom-24 left-1/2 z-[60] -translate-x-1/2 rounded-xl bg-[#0B2342] px-4 py-2 text-xs font-bold text-white shadow-xl md:bottom-8">
+          {toast}
+        </div>
+      )}
 
-              <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
-                {TOP_GAMES.map((item) => (
-                  <GameTileCard key={item.id} item={item} onSelect={openGame} />
+      {/* Main content */}
+      <main className="relative z-10 mx-auto max-w-6xl px-4 pb-24 pt-5 md:pb-10">
+        {activeTab === 'home' && (
+          <div className="flex flex-col gap-6">
+            {/* Best games section */}
+            <section aria-label="Лучшие игры">
+              <div className="mb-3 flex items-center gap-2">
+                <Flame className="h-5 w-5 text-[#1D6FE2]" />
+                <h2 className="font-display text-lg font-extrabold text-[#0B2342]">Лучшие игры</h2>
+              </div>
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+                {bestGames.map((game) => (
+                  <button
+                    key={game.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveGame(game.id);
+                      playClickSound(player.soundEnabled);
+                      triggerHaptic('light');
+                    }}
+                    className="group relative aspect-[16/10] w-full overflow-hidden rounded-[26px] border border-[#CFE2FC] bg-white text-left shadow-[0_14px_30px_-18px_rgba(11,35,66,0.45)] transition hover:-translate-y-0.5 hover:border-[#60A5FA]"
+                  >
+                    {game.image ? (
+                      <img
+                        src={game.image}
+                        alt={game.title}
+                        className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                      />
+                    ) : (
+                      <SecondaryCardArt id={game.id} />
+                    )}
+                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#071D3C]/90 via-[#071D3C]/50 to-transparent p-4">
+                      <h3 className="font-display text-lg font-extrabold text-white">{game.title}</h3>
+                      <p className="text-xs font-medium text-sky-100">{game.subtitle}</p>
+                    </div>
+                  </button>
                 ))}
               </div>
             </section>
 
-            <section aria-labelledby="fast-games-heading" className="flex flex-col gap-3">
-              <div className="flex items-center gap-2">
-                <Zap className="h-5 w-5 fill-[#38BDF8] text-[#1D6FE2]" />
-                <h2
-                  id="fast-games-heading"
-                  className="font-display text-lg font-extrabold tracking-tight text-[#0B2342] sm:text-xl"
-                >
-                  Быстрые игры
-                </h2>
+            {/* Fast games section */}
+            <section aria-label="Быстрые игры">
+              <div className="mb-3 flex items-center gap-2">
+                <Zap className="h-5 w-5 text-[#0EA5E9]" />
+                <h2 className="font-display text-lg font-extrabold text-[#0B2342]">Быстрые игры</h2>
               </div>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                {fastGames.map((game) => (
+                  <button
+                    key={game.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveGame(game.id);
+                      playClickSound(player.soundEnabled);
+                      triggerHaptic('light');
+                    }}
+                    className="group relative aspect-[4/5] w-full overflow-hidden rounded-[22px] border border-[#CFE2FC] bg-white text-left shadow-[0_12px_26px_-18px_rgba(11,35,66,0.4)] transition hover:-translate-y-0.5 hover:border-[#60A5FA]"
+                  >
+                    {game.image ? (
+                      <img
+                        src={game.image}
+                        alt={game.title}
+                        className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                      />
+                    ) : (
+                      <SecondaryCardArt id={game.id} />
+                    )}
 
-              <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-5 sm:gap-4">
-                {FAST_GAMES.map((item) => (
-                  <GameTileCard key={item.id} item={item} onSelect={openGame} />
+                    <div className="absolute left-2.5 top-2.5 flex items-center gap-1">
+                      {game.multiplierBadge && (
+                        <span className="rounded-lg bg-[#0B2342]/80 px-2 py-0.5 text-[10px] font-extrabold text-amber-300 backdrop-blur-xs">
+                          {game.multiplierBadge}
+                        </span>
+                      )}
+                      {game.badge && (
+                        <span className="rounded-lg bg-[#1D6FE2] px-2 py-0.5 text-[10px] font-extrabold text-white">
+                          {game.badge}
+                        </span>
+                      )}
+                      {game.isNew && (
+                        <span className="rounded-lg bg-emerald-500 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                          NEW
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#071D3C]/90 via-[#071D3C]/55 to-transparent p-3">
+                      <h3 className="font-display text-sm font-extrabold text-white sm:text-base">
+                        {game.title}
+                      </h3>
+                      <p className="text-[11px] font-medium text-sky-100">{game.subtitle}</p>
+                    </div>
+                  </button>
                 ))}
               </div>
             </section>
@@ -669,101 +439,97 @@ export default function App() {
 
         {activeTab === 'cases' && (
           <CasesTab
-            stars={player.stars}
-            rates={rates}
+            balanceRub={player.balanceRub}
             lastDailyCaseAt={player.lastDailyCaseAt}
             soundEnabled={player.soundEnabled}
-            onOpenCases={handleOpenCases}
+            rates={rates}
+            authenticated={authenticated}
+            onApplyResult={handleApplyResult}
+            onWinGift={handleWinGift}
+            onProfileSync={(profile) => setPlayer((prev) => ({ ...prev, ...profile }))}
+            onOpenWallet={() => setWalletModalTab('deposit')}
           />
         )}
 
-        {activeTab === 'leaders' && <LeadersTab rates={rates} />}
+        {activeTab === 'leaders' && (
+          <LeadersTab
+            rows={leaderboard}
+            loading={leaderboardLoading}
+            rates={rates}
+            onRefresh={refreshLeaderboard}
+          />
+        )}
 
         {activeTab === 'profile' && (
           <ProfileTab
-            player={player}
+            state={player}
             rates={rates}
             payments={payments}
-            isTelegramAuth={isTelegramAuth}
-            onOpenWallet={() => setShowWallet(true)}
-            onOpenAdmin={() => setShowAdmin(true)}
-            onChannelVerified={handleChannelVerified}
-            onClaimRakeback={handleClaimRakeback}
-            onClaimCashback={handleClaimCashback}
-            onSellGift={handleSellGift}
+            authenticated={authenticated}
             onToggleSound={handleToggleSound}
+            onSellGift={handleSellGift}
+            onProfileSync={(profile) => setPlayer((prev) => ({ ...prev, ...profile }))}
+            onOpenWallet={() => setWalletModalTab('deposit')}
+            onOpenAdmin={() => setShowAdminModal(true)}
           />
         )}
       </main>
 
-      {/* Mobile Bottom Navigation Bar */}
+      {/* Mobile bottom tab bar */}
       <nav
         aria-label="Мобильная навигация"
-        className="fixed bottom-0 left-0 right-0 z-30 border-t border-[#D3E3FA] bg-white/92 backdrop-blur-md md:hidden pb-safe"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-[#D8E7FC] bg-white/95 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-md md:hidden"
       >
-        <div className="mx-auto grid max-w-md grid-cols-4 px-2 pt-1.5">
-          {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+        <div className="mx-auto grid max-w-md grid-cols-4 gap-1">
+          {NAV_ITEMS.map(({ id, label, Icon }) => {
             const active = activeTab === id;
             return (
               <button
                 key={id}
                 type="button"
-                onClick={() => handleTabChange(id)}
-                className={`flex min-h-[48px] flex-col items-center justify-center rounded-xl transition ${
-                  active ? 'text-[#1D6FE2]' : 'text-[#647E9F] hover:text-[#0B2342]'
+                onClick={() => {
+                  setActiveTab(id);
+                  playClickSound(player.soundEnabled);
+                }}
+                className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-extrabold transition ${
+                  active ? 'bg-[#EBF3FF] text-[#1D6FE2]' : 'text-[#506A8E]'
                 }`}
               >
                 <Icon className="h-5 w-5" />
-                <span className="mt-1 text-[10px] font-bold leading-none">{label}</span>
+                {label}
               </button>
             );
           })}
         </div>
       </nav>
 
-      {/* Active Game Modals */}
-      {activeGame === 'mines' && (
-        <MinesGame
-          stars={player.stars}
+      {/* Game modals */}
+      {activeGame === 'upgrader' && (
+        <UpgraderGame
+          balanceRub={player.balanceRub}
+          tonRubRate={rates.tonRubRate}
           soundEnabled={player.soundEnabled}
+          rates={rates}
           onToggleSound={handleToggleSound}
           onApplyResult={handleApplyResult}
+          onWinGift={handleWinGift}
           onClose={() => setActiveGame(null)}
         />
       )}
       {activeGame === 'rocket' && (
         <RocketGame
-          stars={player.stars}
+          balanceRub={player.balanceRub}
+          tonRubRate={rates.tonRubRate}
           soundEnabled={player.soundEnabled}
           onToggleSound={handleToggleSound}
           onApplyResult={handleApplyResult}
-          onClose={() => setActiveGame(null)}
-        />
-      )}
-      {activeGame === 'upgrader' && (
-        <UpgraderGame
-          stars={player.stars}
-          inventory={player.inventory}
-          rates={rates}
-          soundEnabled={player.soundEnabled}
-          onToggleSound={handleToggleSound}
-          onApplyResult={handleApplyResult}
-          onUpgradeGiftResult={handleUpgradeGiftResult}
           onClose={() => setActiveGame(null)}
         />
       )}
       {activeGame === 'plinko' && (
         <PlinkoGame
-          stars={player.stars}
-          soundEnabled={player.soundEnabled}
-          onToggleSound={handleToggleSound}
-          onApplyResult={handleApplyResult}
-          onClose={() => setActiveGame(null)}
-        />
-      )}
-      {activeGame === 'mineslot' && (
-        <MineSlotGame
-          stars={player.stars}
+          balanceRub={player.balanceRub}
+          tonRubRate={rates.tonRubRate}
           soundEnabled={player.soundEnabled}
           onToggleSound={handleToggleSound}
           onApplyResult={handleApplyResult}
@@ -772,17 +538,39 @@ export default function App() {
       )}
       {activeGame === 'giftdrop' && (
         <GiftDropGame
-          stars={player.stars}
-          rates={rates}
+          balanceRub={player.balanceRub}
+          tonRubRate={rates.tonRubRate}
           soundEnabled={player.soundEnabled}
           onToggleSound={handleToggleSound}
+          onApplyResult={handleApplyResult}
           onWinGift={handleWinGift}
+          onClose={() => setActiveGame(null)}
+        />
+      )}
+      {activeGame === 'mineslot' && (
+        <MineSlotGame
+          balanceRub={player.balanceRub}
+          tonRubRate={rates.tonRubRate}
+          soundEnabled={player.soundEnabled}
+          onToggleSound={handleToggleSound}
+          onApplyResult={handleApplyResult}
+          onClose={() => setActiveGame(null)}
+        />
+      )}
+      {activeGame === 'mines' && (
+        <MinesGame
+          balanceRub={player.balanceRub}
+          tonRubRate={rates.tonRubRate}
+          soundEnabled={player.soundEnabled}
+          onToggleSound={handleToggleSound}
+          onApplyResult={handleApplyResult}
           onClose={() => setActiveGame(null)}
         />
       )}
       {activeGame === 'tower' && (
         <TowerGame
-          stars={player.stars}
+          balanceRub={player.balanceRub}
+          tonRubRate={rates.tonRubRate}
           soundEnabled={player.soundEnabled}
           onToggleSound={handleToggleSound}
           onApplyResult={handleApplyResult}
@@ -791,32 +579,41 @@ export default function App() {
       )}
       {activeGame === 'giftroad' && (
         <GiftRoadGame
-          stars={player.stars}
+          balanceRub={player.balanceRub}
+          tonRubRate={rates.tonRubRate}
           soundEnabled={player.soundEnabled}
           onToggleSound={handleToggleSound}
           onApplyResult={handleApplyResult}
           onClose={() => setActiveGame(null)}
         />
       )}
-      {showWallet && (
+
+      {/* TON Wallet Modal */}
+      {walletModalTab && (
         <WalletModal
-          stars={player.stars}
+          initialTab={walletModalTab}
+          balanceRub={player.balanceRub}
+          tonWallet={player.tonWallet}
           rates={rates}
           payments={payments}
-          isTelegramAuth={isTelegramAuth}
+          treasuryAddress={treasuryAddress}
+          authenticated={authenticated}
           onRefreshMe={refreshMe}
-          onCreditLocalFallback={handleCreditLocalFallback}
-          onClose={() => setShowWallet(false)}
+          onProfileSync={(profile) => setPlayer((prev) => ({ ...prev, ...profile }))}
+          onClose={() => setWalletModalTab(null)}
         />
       )}
-      {showAdmin && player.isAdmin && (
+
+      {/* Admin Panel Modal (ID 8424948291) */}
+      {showAdminModal && (
         <AdminPanelModal
-          onClose={() => setShowAdmin(false)}
-          onSelfUpdated={() => {
-            void refreshMe();
-          }}
+          tonRubRate={rates.tonRubRate}
+          onClose={() => setShowAdminModal(false)}
+          onProfileChanged={refreshMe}
         />
       )}
     </div>
   );
 }
+
+export default App;

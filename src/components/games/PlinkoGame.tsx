@@ -1,12 +1,20 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CircleDot } from 'lucide-react';
-import { PLINKO_SLOTS, computePlinkoPayout, formatStars } from '../../game/rules';
+import {
+  MIN_BET_RUB,
+  PLINKO_SLOTS,
+  computePlinkoPayout,
+  formatRub,
+  formatTon,
+  rubToTon,
+} from '../../game/rules';
 import { playClickSound, playLoseSound, playWinSound } from '../../utils/audio';
 import { triggerHaptic } from '../../utils/storage';
 import { GameModalShell } from '../GameModalShell';
 
 interface PlinkoGameProps {
-  stars: number;
+  balanceRub: number;
+  tonRubRate: number;
   soundEnabled: boolean;
   onToggleSound: () => void;
   onApplyResult: (gameTitle: string, delta: number, detail: string) => void;
@@ -25,7 +33,8 @@ interface ActiveBall {
 }
 
 export const PlinkoGame: React.FC<PlinkoGameProps> = ({
-  stars,
+  balanceRub,
+  tonRubRate,
   soundEnabled,
   onToggleSound,
   onApplyResult,
@@ -94,7 +103,7 @@ export const PlinkoGame: React.FC<PlinkoGameProps> = ({
         const { multiplier, payout } = computePlinkoPayout(ball.bet, ball.finalSlot);
         setActiveSlot(ball.finalSlot);
         onApplyRef.current('Плинко', payout, `Слот ${multiplier}×`);
-        setLastResult(`Выпал слот ×${multiplier}: +${formatStars(payout)} ★`);
+        setLastResult(`Выпал слот ×${multiplier}: +${formatRub(payout)}`);
         if (payout >= ball.bet) {
           playWinSound(soundRef.current);
           triggerHaptic('success');
@@ -140,14 +149,16 @@ export const PlinkoGame: React.FC<PlinkoGameProps> = ({
   }, [drawFrame]);
 
   const dropBall = () => {
-    if (bet < 10 || stars < bet) {
-      setLastResult(bet < 10 ? 'Минимальная ставка — 10 ★' : 'Недостаточно звёзд для броска');
+    if (bet < MIN_BET_RUB || balanceRub < bet) {
+      setLastResult(
+        bet < MIN_BET_RUB ? `Минимальная ставка — ${MIN_BET_RUB} ₽` : 'Недостаточно средств для броска'
+      );
       return;
     }
     const wager = Math.round(bet);
     const path = Array.from({ length: ROWS }, () => (Math.random() < 0.5 ? -1 : 1));
     const rightMoves = path.filter((d) => d === 1).length;
-    onApplyRef.current('Плинко', -wager, `Бросок ${wager} ★`);
+    onApplyRef.current('Плинко', -wager, `Бросок ${formatRub(wager)}`);
     playClickSound(soundRef.current);
     triggerHaptic('light');
 
@@ -168,7 +179,8 @@ export const PlinkoGame: React.FC<PlinkoGameProps> = ({
     <GameModalShell
       title="Плинко"
       subtitle="Бросай снежные шарики в слоты до ×3.5"
-      stars={stars}
+      balanceRub={balanceRub}
+      tonRubRate={tonRubRate}
       soundEnabled={soundEnabled}
       onToggleSound={onToggleSound}
       onClose={onClose}
@@ -206,17 +218,22 @@ export const PlinkoGame: React.FC<PlinkoGameProps> = ({
 
         <div className="flex flex-col gap-3 rounded-2xl border border-[#D4E3FA] bg-white p-4">
           <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#0B2342]">Ставка (от 10 ★)</span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-col">
+                <span className="text-xs font-bold text-[#0B2342]">Ставка (от {MIN_BET_RUB} ₽)</span>
+                <span className="text-[11px] font-semibold text-[#506A8E] tabular-nums">
+                  ≈ {formatTon(rubToTon(Math.max(MIN_BET_RUB, bet || 0), tonRubRate))}
+                </span>
+              </div>
               <input
                 type="number"
-                min={10}
+                min={MIN_BET_RUB}
                 value={bet || ''}
                 onChange={(e) => setBet(Math.max(0, Math.round(Number(e.target.value) || 0)))}
                 onBlur={() => {
-                  if (bet < 10) setBet(10);
+                  if (bet < MIN_BET_RUB) setBet(MIN_BET_RUB);
                 }}
-                aria-label="Своя ставка в звёздах"
+                aria-label="Своя ставка в рублях"
                 className="w-24 rounded-lg border border-[#C6DDFB] bg-[#F6FAFF] px-2.5 py-1 text-right text-xs font-extrabold text-[#0B2342] tabular-nums outline-none focus:border-[#1D6FE2]"
               />
             </div>
@@ -230,7 +247,7 @@ export const PlinkoGame: React.FC<PlinkoGameProps> = ({
                     bet === amount ? 'bg-[#1D6FE2] text-white' : 'bg-[#EEF4FC] text-[#0B2342] hover:bg-[#DCEAFF]'
                   }`}
                 >
-                  {amount}
+                  {amount} ₽
                 </button>
               ))}
             </div>
@@ -238,12 +255,14 @@ export const PlinkoGame: React.FC<PlinkoGameProps> = ({
 
           <button
             type="button"
-            disabled={bet < 10 || stars < bet}
+            disabled={bet < MIN_BET_RUB || balanceRub < bet}
             onClick={dropBall}
             className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#1D6FE2] px-4 py-3 text-sm font-extrabold text-white shadow-md transition hover:bg-[#1558BD] active:scale-[0.98] disabled:bg-[#9FB5CE]"
           >
             <CircleDot className="h-4 w-4" />
-            <span className="tabular-nums">Бросить шарик · {Math.max(10, bet || 0)} ★</span>
+            <span className="tabular-nums">
+              Бросить шарик · {formatRub(Math.max(MIN_BET_RUB, bet || 0))}
+            </span>
           </button>
         </div>
       </div>

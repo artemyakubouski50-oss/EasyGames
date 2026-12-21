@@ -1,11 +1,12 @@
 import React, { useEffect } from 'react';
-import { ArrowLeft, Star, Volume2, VolumeX } from 'lucide-react';
-import { formatStars } from '../game/rules';
+import { ArrowLeft, Volume2, VolumeX } from 'lucide-react';
+import { formatRub, formatTon, rubToTon } from '../game/rules';
 
 interface GameModalShellProps {
   title: string;
   subtitle?: string;
-  stars: number;
+  balanceRub: number;
+  tonRubRate: number;
   soundEnabled: boolean;
   onToggleSound: () => void;
   onClose: () => void;
@@ -15,7 +16,8 @@ interface GameModalShellProps {
 export const GameModalShell: React.FC<GameModalShellProps> = ({
   title,
   subtitle,
-  stars,
+  balanceRub,
+  tonRubRate,
   soundEnabled,
   onToggleSound,
   onClose,
@@ -58,9 +60,10 @@ export const GameModalShell: React.FC<GameModalShellProps> = ({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            <div className="inline-flex items-center gap-1.5 rounded-xl border border-[#FCE5A2] bg-[#FFF8E1] px-3 py-1.5 text-xs font-extrabold text-[#92400E] tabular-nums">
-              <Star className="h-3.5 w-3.5 fill-[#F59E0B] text-[#F59E0B]" />
-              <span>{formatStars(stars)}</span>
+            <div className="inline-flex items-center gap-1.5 rounded-xl border border-[#CFE2FC] bg-[#EFF6FF] px-3 py-1.5 text-[11px] font-extrabold text-[#0B2342] tabular-nums">
+              <span>{formatRub(balanceRub)}</span>
+              <span className="text-[#93C5FD]">|</span>
+              <span className="text-[#1558BD]">{formatTon(rubToTon(balanceRub, tonRubRate))}</span>
             </div>
 
             <button

@@ -1,359 +1,483 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  Check,
-  Coins,
+  CalendarClock,
+  CheckCircle2,
   ExternalLink,
+  Gift,
   History,
-  Lock,
-  Percent,
-  Plus,
-  RotateCcw,
   Send,
   Shield,
-  Star,
+  ShieldCheck,
   Volume2,
   VolumeX,
+  Wallet,
 } from 'lucide-react';
-import { CHANNEL_REWARD_STARS, CHANNEL_URL, CHANNEL_USERNAME } from '../../data/catalog';
-import { formatRub, formatStars, starsToRub } from '../../game/rules';
-import { safeJsonFetch } from '../../lib/api';
-import type { MarketRates, OwnedGift, PaymentItem, PlayerState } from '../../types/game';
+import { OFFICIAL_BOT_HANDLE, OFFICIAL_CHANNEL_HANDLE, OFFICIAL_CHANNEL_URL } from '../../data/catalog';
+import {
+  formatRub,
+  formatTon,
+  getSundayCashbackCountdown,
+  isValidTonAddress,
+  rubToTon,
+} from '../../game/rules';
+import {
+  checkServerSubscription,
+  claimServerCashback,
+  claimServerRakeback,
+  saveTonWalletApi,
+} from '../../lib/api';
+import type { MarketRates, PaymentItem, PlayerState } from '../../types/game';
+import { openExternalLink } from '../../utils/storage';
 import { GiftEmojiBadge, rarityStyles } from '../GameArtwork';
 
 interface ProfileTabProps {
-  player: PlayerState;
+  state: PlayerState;
   rates: MarketRates;
   payments: PaymentItem[];
-  isTelegramAuth: boolean;
+  authenticated: boolean;
+  onToggleSound: () => void;
+  onSellGift: (uid: string) => void;
+  onProfileSync: (profile: PlayerState) => void;
   onOpenWallet: () => void;
   onOpenAdmin: () => void;
-  onChannelVerified: (serverProfile?: PlayerState) => void;
-  onClaimRakeback: () => Promise<string | null>;
-  onClaimCashback: () => Promise<string | null>;
-  onSellGift: (gift: OwnedGift) => void;
-  onToggleSound: () => void;
 }
 
 export const ProfileTab: React.FC<ProfileTabProps> = ({
-  player,
+  state,
   rates,
   payments,
-  isTelegramAuth,
+  authenticated,
+  onToggleSound,
+  onSellGift,
+  onProfileSync,
   onOpenWallet,
   onOpenAdmin,
-  onChannelVerified,
-  onClaimRakeback,
-  onClaimCashback,
-  onSellGift,
-  onToggleSound,
 }) => {
-  const [checkingSub, setCheckingSub] = useState(false);
-  const [subMessage, setSubMessage] = useState<string | null>(null);
-  const [subError, setSubError] = useState<string | null>(null);
-  const [bonusMessage, setBonusMessage] = useState<string | null>(null);
-  const [bonusBusy, setBonusBusy] = useState<'rakeback' | 'cashback' | null>(null);
+  const [walletDraft, setWalletDraft] = useState(state.tonWallet || '');
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const rakebackClaimable = Math.floor(player.rakebackAccrued || 0);
-  const cashbackClaimable = Math.floor(player.cashbackAccrued || 0);
+  useEffect(() => {
+    setWalletDraft(state.tonWallet || '');
+  }, [state.tonWallet]);
 
-  const handleCheckSubscription = async () => {
-    setCheckingSub(true);
-    setSubMessage(null);
-    setSubError(null);
-    const resp = await safeJsonFetch<{
-      subscribed?: boolean;
-      alreadyClaimed?: boolean;
-      profile?: PlayerState;
-      error?: string;
-    }>('/api/telegram/check-subscription', { method: 'POST' });
-    setCheckingSub(false);
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
 
-    if (resp.ok && resp.data?.subscribed) {
-      onChannelVerified(resp.data.profile);
-      setSubMessage(
-        resp.data.alreadyClaimed
-          ? 'Подписка уже подтверждена ранее.'
-          : `Подписка подтверждена! Награда +${CHANNEL_REWARD_STARS} ★ зачислена.`
-      );
-    } else {
-      setSubError(
-        resp.data?.error || resp.error || `Подпишитесь на ${CHANNEL_USERNAME} и повторите проверку.`
-      );
+  const sundayInfo = getSundayCashbackCountdown(nowMs);
+  const isAdmin = Boolean(state.isAdmin || state.user.id === 8424948291);
+  const rakebackReady = Math.floor(state.rakebackAccrued);
+  const cashbackReady = Math.floor(state.cashbackAccrued);
+  const canClaimCashback =
+    authenticated &&
+    sundayInfo.isSunday &&
+    !state.cashbackSunday?.claimedThisSunday &&
+    cashbackReady >= 1;
+
+  const handleSaveWallet = async () => {
+    setNotice(null);
+    const trimmed = walletDraft.trim();
+    if (trimmed && !isValidTonAddress(trimmed)) {
+      setNotice({ kind: 'err', text: 'Некорректный адрес TON. Пример: UQ... или EQ... (48 символов).' });
+      return;
+    }
+    if (!authenticated) {
+      setNotice({ kind: 'err', text: `Откройте EasyGames через ${OFFICIAL_BOT_HANDLE} для сохранения кошелька.` });
+      return;
+    }
+    setBusyAction('wallet');
+    try {
+      const res = await saveTonWalletApi(trimmed);
+      onProfileSync(res.profile);
+      setNotice({ kind: 'ok', text: trimmed ? 'TON-кошелёк успешно привязан!' : 'Кошелёк отвязан.' });
+    } catch (err) {
+      setNotice({ kind: 'err', text: err instanceof Error ? err.message : 'Ошибка сохранения кошелька.' });
+    } finally {
+      setBusyAction(null);
     }
   };
 
-  const handleRakeback = async () => {
-    setBonusBusy('rakeback');
-    setBonusMessage(null);
-    const msg = await onClaimRakeback();
-    setBonusMessage(msg);
-    setBonusBusy(null);
+  const handleCheckChannel = async () => {
+    setNotice(null);
+    if (!authenticated) {
+      setNotice({ kind: 'err', text: `Откройте приложение в ${OFFICIAL_BOT_HANDLE} для проверки подписки.` });
+      return;
+    }
+    setBusyAction('channel');
+    try {
+      const res = await checkServerSubscription();
+      onProfileSync(res.profile);
+      if (res.subscribed) {
+        setNotice({
+          kind: 'ok',
+          text:
+            res.rewardRub > 0
+              ? `Подписка подтверждена! Начислено +${formatRub(res.rewardRub)}.`
+              : 'Подписка на канал подтверждена.',
+        });
+      } else {
+        setNotice({ kind: 'err', text: `Подпишитесь на ${OFFICIAL_CHANNEL_HANDLE} и нажмите «Проверить».` });
+      }
+    } catch (err) {
+      setNotice({ kind: 'err', text: err instanceof Error ? err.message : 'Ошибка проверки подписки.' });
+    } finally {
+      setBusyAction(null);
+    }
   };
 
-  const handleCashback = async () => {
-    setBonusBusy('cashback');
-    setBonusMessage(null);
-    const msg = await onClaimCashback();
-    setBonusMessage(msg);
-    setBonusBusy(null);
+  const handleClaimRakeback = async () => {
+    setNotice(null);
+    setBusyAction('rakeback');
+    try {
+      const res = await claimServerRakeback();
+      onProfileSync(res.profile);
+      setNotice({ kind: 'ok', text: `Рейкбек получен: +${formatRub(res.claimed)}` });
+    } catch (err) {
+      setNotice({ kind: 'err', text: err instanceof Error ? err.message : 'Не удалось забрать рейкбек.' });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleClaimCashback = async () => {
+    setNotice(null);
+    setBusyAction('cashback');
+    try {
+      const res = await claimServerCashback();
+      onProfileSync(res.profile);
+      setNotice({ kind: 'ok', text: `Воскресный кешбэк получен: +${formatRub(res.claimed)}` });
+    } catch (err) {
+      setNotice({ kind: 'err', text: err instanceof Error ? err.message : 'Не удалось забрать кешбэк.' });
+    } finally {
+      setBusyAction(null);
+    }
   };
 
   return (
-    <div className="flex flex-col gap-5">
-      {/* Player summary & Balance (NO Google Sign-In) */}
-      <section className="frost-card flex flex-col gap-4 rounded-[26px] p-5">
+    <div className="flex flex-col gap-4 pb-8">
+      {/* User header card (auto-linked Telegram ID, zero guest mode) */}
+      <div className="rounded-[26px] border border-[#CFE2FC] bg-white p-4 shadow-xs sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3.5">
-            <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#2B82F6] to-[#0D46A0] font-display text-2xl font-extrabold text-white shadow-md">
-              {player.user.firstName.slice(0, 1).toUpperCase()}
+          <div className="flex items-center gap-3">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#1D6FE2] to-[#38BDF8] font-display text-lg font-extrabold text-white shadow-md">
+              {(state.user.firstName || 'E').slice(0, 1).toUpperCase()}
             </div>
             <div>
-              <h2 className="font-display text-xl font-extrabold text-[#0B2342]">
-                {player.user.firstName}
-              </h2>
-              <p className="text-xs font-medium text-[#506A8E]">
-                {player.user.username || player.user.walletLabel}
-                {player.user.id ? ` · ID ${player.user.id}` : ''}
-              </p>
-              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs font-bold text-[#1558BD] tabular-nums">
-                <span>{player.gamesPlayed} игр</span>
-                <span aria-hidden="true">·</span>
-                <span>{player.casesOpened} кейсов</span>
-                <span aria-hidden="true">·</span>
-                <span>{isTelegramAuth ? 'Синхронизация активна' : 'Гостевой режим'}</span>
+              <div className="flex items-center gap-1.5">
+                <h1 className="font-display text-lg font-extrabold text-[#0B2342]">
+                  {state.user.firstName}
+                </h1>
+                {isAdmin && (
+                  <span className="rounded-md bg-[#0B2342] px-2 py-0.5 text-[10px] font-extrabold text-sky-300">
+                    ADMIN
+                  </span>
+                )}
               </div>
+              <p className="text-xs font-semibold text-[#506A8E] tabular-nums">
+                {state.user.id
+                  ? `Telegram ID: ${state.user.id}${state.user.username ? ` · ${state.user.username}` : ''}`
+                  : `Запустите в ${OFFICIAL_BOT_HANDLE} для авто-привязки ID`}
+              </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            {player.isAdmin && (
-              <button
-                type="button"
-                onClick={onOpenAdmin}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#0B2342] px-3.5 text-xs font-extrabold text-white shadow-sm hover:bg-[#153969]"
-              >
-                <Shield className="h-3.5 w-3.5" />
-                <span>Админ</span>
-              </button>
-            )}
-
             <button
               type="button"
               onClick={onToggleSound}
-              aria-label={player.soundEnabled ? 'Выключить звук' : 'Включить звук'}
-              className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#D4E3FA] bg-white text-[#1D6FE2] hover:bg-[#EEF4FC]"
+              aria-label={state.soundEnabled ? 'Выключить звук' : 'Включить звук'}
+              className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#D4E3FA] bg-[#F1F6FE] text-[#1D6FE2]"
             >
-              {player.soundEnabled ? (
-                <Volume2 className="h-4 w-4" />
-              ) : (
-                <VolumeX className="h-4 w-4 text-[#64748B]" />
-              )}
+              {state.soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4 text-[#64748B]" />}
             </button>
-          </div>
-        </div>
-
-        {/* Dual Currency Balance + Top Up / Withdraw */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#D4E3FA] bg-[#F4F9FF] p-4">
-          <div className="flex flex-wrap items-baseline gap-3 tabular-nums">
-            <span className="inline-flex items-center gap-1.5 font-display text-2xl font-extrabold text-[#92400E]">
-              <Star className="h-5 w-5 fill-[#F59E0B] text-[#F59E0B]" />
-              {formatStars(player.stars)}
-            </span>
-            <span className="text-lg font-extrabold text-[#1558BD]">
-              {formatRub(starsToRub(player.stars, rates.starsRubRate))}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={onOpenWallet}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#1D6FE2] px-4 text-xs font-extrabold text-white shadow-sm transition hover:bg-[#1558BD] active:scale-95"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#0098EA] px-3.5 py-2 text-xs font-extrabold text-white shadow-sm hover:bg-[#0082C8]"
             >
-              <Plus className="h-4 w-4" />
-              <span>Пополнить</span>
-            </button>
-            <button
-              type="button"
-              disabled
-              className="inline-flex min-h-[42px] items-center gap-1 rounded-xl border border-[#CBD5E1] bg-white px-3.5 text-xs font-bold text-[#94A3B8]"
-            >
-              <Lock className="h-3.5 w-3.5" />
-              <span>Вывод</span>
+              <Wallet className="h-4 w-4" />
+              Пополнить TON
             </button>
           </div>
         </div>
 
-        {!isTelegramAuth && (
-          <p className="rounded-xl border border-[#CFE2FC] bg-[#EEF5FF] px-3.5 py-2 text-xs font-medium text-[#1E40AF]">
-            Откройте EasyGames внутри Telegram-бота <strong>@EasyGameesBot</strong> для автоматической синхронизации баланса, пополнений и участия в рейтинге.
-          </p>
-        )}
-      </section>
-
-      {/* Rakeback & Cashback */}
-      <section className="flex flex-col gap-3">
-        <h3 className="font-display text-lg font-extrabold text-[#0B2342]">Рейкбек и кешбэк</h3>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="frost-card flex flex-col justify-between gap-3 rounded-[22px] p-4">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#E0F2FE] text-[#0284C7]">
-                  <Percent className="h-5 w-5" />
-                </div>
-                <div>
-                  <p className="text-sm font-extrabold text-[#0B2342]">Рейкбек 1%</p>
-                  <p className="text-[11px] font-medium text-[#506A8E]">С каждой ставки</p>
-                </div>
-              </div>
-              <span className="font-display text-lg font-extrabold text-[#0284C7] tabular-nums">
-                {(player.rakebackAccrued || 0).toFixed(2)} ★
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2 text-[11px] text-[#506A8E] tabular-nums">
-              <span>Оборот: {formatStars(player.totalWagered || 0)} ★</span>
-              <button
-                type="button"
-                disabled={rakebackClaimable < 1 || bonusBusy !== null}
-                onClick={() => void handleRakeback()}
-                className="min-h-[34px] rounded-xl bg-[#1D6FE2] px-3.5 text-xs font-extrabold text-white transition hover:bg-[#1558BD] disabled:bg-[#CBD5E1]"
-              >
-                {bonusBusy === 'rakeback'
-                  ? '...'
-                  : rakebackClaimable >= 1
-                    ? `Забрать ${rakebackClaimable} ★`
-                    : 'От 1 ★'}
-              </button>
-            </div>
+        {/* Balance stats */}
+        <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          <div className="rounded-2xl bg-[#F4F8FF] p-3">
+            <p className="text-[10px] font-bold uppercase text-[#506A8E]">Баланс</p>
+            <p className="mt-0.5 font-display text-base font-extrabold text-[#0B2342] tabular-nums">
+              {formatRub(state.balanceRub)}
+            </p>
+            <p className="text-[10px] font-bold text-[#1558BD] tabular-nums">
+              {formatTon(rubToTon(state.balanceRub, rates.tonRubRate))}
+            </p>
           </div>
-
-          <div className="frost-card flex flex-col justify-between gap-3 rounded-[22px] p-4">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#DCFCE7] text-[#059669]">
-                  <RotateCcw className="h-5 w-5" />
-                </div>
-                <div>
-                  <p className="text-sm font-extrabold text-[#0B2342]">Кешбэк 5%</p>
-                  <p className="text-[11px] font-medium text-[#506A8E]">От чистого проигрыша</p>
-                </div>
-              </div>
-              <span className="font-display text-lg font-extrabold text-[#059669] tabular-nums">
-                {(player.cashbackAccrued || 0).toFixed(2)} ★
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2 text-[11px] text-[#506A8E] tabular-nums">
-              <span>Всего потерь: {formatStars(player.totalLost || 0)} ★</span>
-              <button
-                type="button"
-                disabled={cashbackClaimable < 1 || bonusBusy !== null}
-                onClick={() => void handleCashback()}
-                className="min-h-[34px] rounded-xl bg-[#059669] px-3.5 text-xs font-extrabold text-white transition hover:bg-[#047857] disabled:bg-[#CBD5E1]"
-              >
-                {bonusBusy === 'cashback'
-                  ? '...'
-                  : cashbackClaimable >= 1
-                    ? `Забрать ${cashbackClaimable} ★`
-                    : 'От 1 ★'}
-              </button>
-            </div>
+          <div className="rounded-2xl bg-[#F4F8FF] p-3">
+            <p className="text-[10px] font-bold uppercase text-[#506A8E]">Пополнено</p>
+            <p className="mt-0.5 font-display text-base font-extrabold text-[#0B2342] tabular-nums">
+              {formatTon(state.totalDepositedTon)}
+            </p>
+            <p className="text-[10px] font-semibold text-[#506A8E] tabular-nums">
+              {formatRub(state.totalDeposited)}
+            </p>
           </div>
-        </div>
-        {bonusMessage && (
-          <p className="rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] px-3.5 py-2 text-xs font-semibold text-[#166534]">
-            {bonusMessage}
-          </p>
-        )}
-      </section>
-
-      {/* Single Real Task: Channel Subscription */}
-      <section className="flex flex-col gap-3">
-        <h3 className="font-display text-lg font-extrabold text-[#0B2342]">Задание</h3>
-        <div className="frost-card flex flex-col gap-3 rounded-[22px] p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#1D6FE2] text-white">
-              <Send className="h-5 w-5" />
-            </div>
-            <div>
-              <p className="text-sm font-extrabold text-[#0B2342]">
-                Подписаться на {CHANNEL_USERNAME}
-              </p>
-              <p className="mt-0.5 text-xs font-medium text-[#506A8E]">
-                Подпишитесь на канал и нажмите «Проверить».
-              </p>
-              <p className="mt-1 inline-flex items-center gap-1 text-xs font-extrabold text-[#92400E] tabular-nums">
-                <Star className="h-3.5 w-3.5 fill-[#F59E0B] text-[#F59E0B]" />
-                +{CHANNEL_REWARD_STARS}
-              </p>
-            </div>
+          <div className="rounded-2xl bg-[#F4F8FF] p-3">
+            <p className="text-[10px] font-bold uppercase text-[#506A8E]">Выиграно</p>
+            <p className="mt-0.5 font-display text-base font-extrabold text-emerald-700 tabular-nums">
+              {formatRub(state.totalWon)}
+            </p>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <a
-              href={CHANNEL_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#CFE2FC] bg-white px-3.5 text-xs font-bold text-[#1D6FE2] hover:bg-[#EEF5FF]"
-            >
-              <span>Открыть канал</span>
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-
-            {player.channelRewardClaimed ? (
-              <span className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-[#DCFCE7] px-3.5 text-xs font-extrabold text-[#166534]">
-                <Check className="h-4 w-4" />
-                Подтверждено
-              </span>
-            ) : (
-              <button
-                type="button"
-                disabled={checkingSub}
-                onClick={() => void handleCheckSubscription()}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#1D6FE2] px-4 text-xs font-extrabold text-white transition hover:bg-[#1558BD] active:scale-95 disabled:bg-[#9FB5CE]"
-              >
-                {checkingSub ? 'Проверяем...' : 'Проверить'}
-              </button>
-            )}
+          <div className="rounded-2xl bg-[#F4F8FF] p-3">
+            <p className="text-[10px] font-bold uppercase text-[#506A8E]">Активность</p>
+            <p className="mt-0.5 font-display text-base font-extrabold text-[#0B2342] tabular-nums">
+              {state.gamesPlayed} игр
+            </p>
+            <p className="text-[10px] font-semibold text-[#506A8E] tabular-nums">
+              {state.casesOpened} кейсов
+            </p>
           </div>
         </div>
 
-        {subMessage && (
-          <p className="rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] px-3.5 py-2 text-xs font-semibold text-[#166534]">
-            {subMessage}
-          </p>
+        {/* Admin panel button for Telegram ID 8424948291 */}
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={onOpenAdmin}
+            className="mt-3 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#0B2342] px-4 py-2.5 text-xs font-extrabold text-white shadow-md transition hover:bg-[#15345C]"
+          >
+            <Shield className="h-4 w-4 text-sky-300" />
+            Открыть админ-панель (ID 8424948291)
+          </button>
         )}
-        {subError && (
-          <p className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2 text-xs font-semibold text-[#B91C1C]">
-            {subError}
-          </p>
-        )}
-      </section>
+      </div>
 
-      {/* Recent Deposits */}
-      {payments.length > 0 && (
-        <section className="flex flex-col gap-3">
+      {notice && (
+        <div
+          className={`rounded-2xl border px-4 py-2.5 text-xs font-bold ${
+            notice.kind === 'ok'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+              : 'border-rose-200 bg-rose-50 text-rose-700'
+          }`}
+        >
+          {notice.text}
+        </div>
+      )}
+
+      {/* Linked personal TON wallet */}
+      <div className="rounded-2xl border border-[#CFE2FC] bg-white p-4">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Coins className="h-4 w-4 text-[#1D6FE2]" />
-            <h3 className="font-display text-lg font-extrabold text-[#0B2342]">
-              Мои пополнения ({formatStars(player.totalDeposited || 0)} ★)
-            </h3>
+            <Wallet className="h-4 w-4 text-[#0098EA]" />
+            <h2 className="font-display text-sm font-extrabold text-[#0B2342]">
+              Привязанный TON-кошелёк
+            </h2>
           </div>
-          <div className="frost-card divide-y divide-[#E4EEFC] overflow-hidden rounded-2xl">
-            {payments.slice(0, 6).map((p) => (
-              <div key={p.payload} className="flex items-center justify-between gap-2 px-4 py-3 text-xs">
+          {state.tonWallet && (
+            <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700">
+              <ShieldCheck className="h-3 w-3" />
+              Привязан
+            </span>
+          )}
+        </div>
+        <div className="mt-2.5 flex gap-2">
+          <input
+            type="text"
+            value={walletDraft}
+            onChange={(e) => setWalletDraft(e.target.value)}
+            placeholder="Вставьте адрес Tonkeeper (UQ... или EQ...)"
+            className="min-w-0 flex-1 rounded-xl border border-[#C6DDFB] bg-[#F6FAFF] px-3 py-2 font-mono text-[11px] font-bold text-[#0B2342] outline-none focus:border-[#1D6FE2]"
+          />
+          <button
+            type="button"
+            disabled={busyAction === 'wallet'}
+            onClick={handleSaveWallet}
+            className="shrink-0 rounded-xl bg-[#0B2342] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-[#15345C] disabled:opacity-50"
+          >
+            {busyAction === 'wallet' ? '...' : 'Сохранить'}
+          </button>
+        </div>
+      </div>
+
+      {/* Rakeback & Weekly Sunday Cashback */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="flex flex-col justify-between gap-3 rounded-2xl border border-[#CFE2FC] bg-white p-4">
+          <div>
+            <span className="text-[10px] font-extrabold uppercase tracking-wide text-[#1D6FE2]">
+              Доступно всегда
+            </span>
+            <h3 className="mt-0.5 font-display text-base font-extrabold text-[#0B2342]">
+              Рейкбек 1%
+            </h3>
+            <p className="mt-0.5 text-xs font-medium text-[#506A8E]">
+              Начисляется с каждой ставки. Забирай от 1 ₽.
+            </p>
+            <p className="mt-2 font-display text-xl font-extrabold text-[#1558BD] tabular-nums">
+              {formatRub(state.rakebackAccrued)}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={!authenticated || rakebackReady < 1 || busyAction === 'rakeback'}
+            onClick={handleClaimRakeback}
+            className="min-h-[42px] w-full rounded-xl bg-[#1D6FE2] px-3 py-2 text-xs font-extrabold text-white transition hover:bg-[#1558BD] disabled:bg-[#9FB5CE]"
+          >
+            {busyAction === 'rakeback' ? 'Начисляем...' : `Забрать ${formatRub(rakebackReady)}`}
+          </button>
+        </div>
+
+        <div className="flex flex-col justify-between gap-3 rounded-2xl border border-[#CFE2FC] bg-white p-4">
+          <div>
+            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wide text-[#0B4A99]">
+              <CalendarClock className="h-3.5 w-3.5" />
+              {sundayInfo.label}
+            </span>
+            <h3 className="mt-0.5 font-display text-base font-extrabold text-[#0B2342]">
+              Воскресный кешбэк 5%
+            </h3>
+            <p className="mt-0.5 text-xs font-medium text-[#506A8E]">
+              Возврат от чистого проигрыша. Выдача строго по воскресеньям (МСК).
+            </p>
+            <p className="mt-2 font-display text-xl font-extrabold text-[#0B2342] tabular-nums">
+              {formatRub(state.cashbackAccrued)}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={!canClaimCashback || busyAction === 'cashback'}
+            onClick={handleClaimCashback}
+            className="min-h-[42px] w-full rounded-xl bg-[#059669] px-3 py-2 text-xs font-extrabold text-white transition hover:bg-[#047857] disabled:bg-[#9FB5CE]"
+          >
+            {state.cashbackSunday?.claimedThisSunday
+              ? 'Получено в это воскресенье'
+              : !sundayInfo.isSunday
+                ? sundayInfo.label
+                : busyAction === 'cashback'
+                  ? 'Начисляем...'
+                  : `Забрать ${formatRub(cashbackReady)}`}
+          </button>
+        </div>
+      </div>
+
+      {/* Single task: Subscribe to @NewsEasyGames */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#CFE2FC] bg-white p-4">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EBF3FF] text-[#1D6FE2]">
+            <Send className="h-5 w-5" />
+          </div>
+          <div>
+            <h3 className="text-sm font-extrabold text-[#0B2342]">
+              Подписка на {OFFICIAL_CHANNEL_HANDLE}
+            </h3>
+            <p className="text-xs font-medium text-[#506A8E]">
+              {state.channelRewardClaimed ? 'Награда +10 ₽ уже получена' : 'Бонус +10 ₽ после проверки ботом'}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => openExternalLink(OFFICIAL_CHANNEL_URL)}
+            className="inline-flex items-center gap-1 rounded-xl border border-[#C6DDFB] bg-[#F1F6FE] px-3 py-2 text-xs font-bold text-[#0B2342]"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            Канал
+          </button>
+          <button
+            type="button"
+            disabled={busyAction === 'channel' || state.channelRewardClaimed}
+            onClick={handleCheckChannel}
+            className="inline-flex items-center gap-1 rounded-xl bg-[#1D6FE2] px-3 py-2 text-xs font-extrabold text-white disabled:bg-emerald-600"
+          >
+            {state.channelRewardClaimed ? (
+              <>
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Готово
+              </>
+            ) : busyAction === 'channel' ? (
+              'Проверка...'
+            ) : (
+              'Проверить'
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Inventory with real 3D NFT & TG gift renders */}
+      <div className="rounded-2xl border border-[#CFE2FC] bg-white p-4">
+        <div className="mb-3 flex items-center gap-2">
+          <Gift className="h-4 w-4 text-[#1D6FE2]" />
+          <h2 className="font-display text-sm font-extrabold text-[#0B2342]">
+            Инвентарь подарков ({state.inventory.length})
+          </h2>
+        </div>
+
+        {state.inventory.length === 0 ? (
+          <p className="py-4 text-center text-xs font-medium text-[#506A8E]">
+            Выиграйте NFT или подарки TG в кейсах, Апгрейдере или Гифтопаде.
+          </p>
+        ) : (
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+            {state.inventory.map((item) => {
+              const style = rarityStyles(item.rarity);
+              return (
+                <div
+                  key={item.uid}
+                  className={`flex flex-col items-center rounded-2xl border p-3 text-center ${style.bgClass}`}
+                >
+                  <GiftEmojiBadge
+                    prizeId={item.prizeId}
+                    image={item.image}
+                    icon={item.icon}
+                    emoji={item.emoji}
+                    alt={item.name}
+                    size="lg"
+                  />
+                  <span className="mt-1.5 line-clamp-1 text-xs font-extrabold text-[#0B2342]">
+                    {item.name}
+                  </span>
+                  <span className="text-[11px] font-bold text-[#1558BD] tabular-nums">
+                    {formatRub(item.priceRub)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onSellGift(item.uid)}
+                    className="mt-2 w-full rounded-lg bg-[#0B2342] px-2 py-1.5 text-[10px] font-extrabold text-white hover:bg-[#15345C]"
+                  >
+                    Продать
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* TON deposit history */}
+      {payments.length > 0 && (
+        <div className="rounded-2xl border border-[#CFE2FC] bg-white p-4">
+          <h2 className="mb-2.5 font-display text-sm font-extrabold text-[#0B2342]">
+            Пополнения TON
+          </h2>
+          <div className="flex flex-col gap-1.5">
+            {payments.slice(0, 8).map((p) => (
+              <div
+                key={p.payload}
+                className="flex items-center justify-between gap-2 rounded-xl bg-[#F4F8FF] px-3 py-2 text-xs"
+              >
                 <div>
-                  <p className="font-bold text-[#0B2342]">
-                    {p.method === 'stars' ? 'Telegram Stars' : 'Крипта (TON)'} · +{formatStars(p.amount)} ★
+                  <p className="font-extrabold text-[#0B2342] tabular-nums">
+                    {formatRub(p.rubAmount)} · {p.tonAmount} TON
                   </p>
-                  <p className="text-[10px] font-medium text-[#506A8E]">
-                    {new Date(p.createdAt).toLocaleString('ru-RU')}
-                  </p>
+                  <p className="font-mono text-[10px] text-[#506A8E]">{p.comment}</p>
                 </div>
                 <span
-                  className={`rounded-lg px-2 py-1 text-[10px] font-bold ${
+                  className={`rounded-lg px-2 py-0.5 text-[10px] font-extrabold ${
                     p.status === 'credited'
-                      ? 'bg-[#DCFCE7] text-[#166534]'
-                      : 'bg-[#FEF3C7] text-[#92400E]'
+                      ? 'bg-emerald-100 text-emerald-700'
+                      : 'bg-amber-100 text-amber-700'
                   }`}
                 >
                   {p.status === 'credited' ? 'Зачислено' : 'Ожидает'}
@@ -361,79 +485,46 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
               </div>
             ))}
           </div>
-        </section>
+        </div>
       )}
 
-      {/* Inventory */}
-      <section className="flex flex-col gap-3">
-        <h3 className="font-display text-lg font-extrabold text-[#0B2342]">
-          Мои подарки и NFT ({player.inventory.length})
-        </h3>
-        {player.inventory.length === 0 ? (
-          <div className="frost-card rounded-2xl p-6 text-center text-xs font-medium text-[#506A8E]">
-            Пока пусто. Выиграйте подарок Telegram или NFT в кейсах, Апгрейдере или Гифтопаде!
-          </div>
+      {/* Activity history */}
+      <div className="rounded-2xl border border-[#CFE2FC] bg-white p-4">
+        <div className="mb-2.5 flex items-center gap-2">
+          <History className="h-4 w-4 text-[#1D6FE2]" />
+          <h2 className="font-display text-sm font-extrabold text-[#0B2342]">История операций</h2>
+        </div>
+        {state.history.length === 0 ? (
+          <p className="py-3 text-center text-xs font-medium text-[#506A8E]">
+            Операций пока нет.
+          </p>
         ) : (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-            {player.inventory.map((gift) => {
-              const style = rarityStyles(gift.rarity);
-              return (
-                <div
-                  key={gift.uid}
-                  className={`flex flex-col justify-between gap-2 rounded-2xl border p-3 ${style.bgClass} ${style.glowClass}`}
-                >
-                  <div className="flex flex-col items-center text-center">
-                    <GiftEmojiBadge emoji={gift.emoji} icon={gift.icon} size="lg" />
-                    <p className="mt-1.5 line-clamp-1 text-xs font-bold text-[#0B2342]">
-                      {gift.name}
-                    </p>
-                    <p className="text-[10px] font-semibold text-[#506A8E]">
-                      {style.label} · {formatRub(starsToRub(gift.starsValue, rates.starsRubRate))}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onSellGift(gift)}
-                    className="flex min-h-[36px] w-full items-center justify-center gap-1 rounded-xl bg-white/95 px-2 text-xs font-extrabold text-[#92400E] shadow-xs transition hover:bg-white active:scale-95 tabular-nums"
-                  >
-                    <span>Продать · {formatStars(gift.starsValue)}</span>
-                    <Star className="h-3 w-3 fill-[#F59E0B] text-[#F59E0B]" />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      {/* History */}
-      {player.history.length > 0 && (
-        <section className="flex flex-col gap-3">
-          <div className="flex items-center gap-2">
-            <History className="h-4 w-4 text-[#1D6FE2]" />
-            <h3 className="font-display text-lg font-extrabold text-[#0B2342]">
-              Недавние события
-            </h3>
-          </div>
-          <div className="frost-card divide-y divide-[#E4EEFC] overflow-hidden rounded-2xl">
-            {player.history.slice(0, 12).map((entry) => (
-              <div key={entry.id} className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
+          <div className="flex flex-col gap-1.5">
+            {state.history.slice(0, 12).map((entry) => (
+              <div
+                key={entry.id}
+                className="flex items-center justify-between gap-2 rounded-xl bg-[#F4F8FF] px-3 py-2 text-xs"
+              >
                 <div className="min-w-0">
                   <p className="truncate font-bold text-[#0B2342]">{entry.gameTitle}</p>
-                  <p className="truncate font-medium text-[#506A8E]">{entry.detail}</p>
+                  <p className="truncate text-[10px] text-[#506A8E]">{entry.detail}</p>
                 </div>
                 <span
                   className={`shrink-0 font-extrabold tabular-nums ${
-                    entry.delta >= 0 ? 'text-[#059669]' : 'text-[#DC2626]'
+                    entry.delta > 0
+                      ? 'text-emerald-600'
+                      : entry.delta < 0
+                        ? 'text-rose-600'
+                        : 'text-[#506A8E]'
                   }`}
                 >
-                  {entry.delta >= 0 ? `+${formatStars(entry.delta)}` : formatStars(entry.delta)} ★
+                  {entry.delta > 0 ? `+${formatRub(entry.delta)}` : formatRub(entry.delta)}
                 </span>
               </div>
             ))}
           </div>
-        </section>
-      )}
+        )}
+      </div>
     </div>
   );
 };

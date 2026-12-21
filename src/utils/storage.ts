@@ -1,115 +1,127 @@
-import type { PlayerState, TelegramUserInfo } from '../types/game';
+import { getSundayCashbackCountdown } from '../game/rules';
+import type { PlayerState } from '../types/game';
 
-const STORAGE_KEY = 'easygames_state_v2';
-
-interface TelegramWebApp {
-  ready?: () => void;
-  expand?: () => void;
-  setHeaderColor?: (color: string) => void;
-  setBackgroundColor?: (color: string) => void;
-  isVersionAtLeast?: (version: string) => boolean;
-  openInvoice?: (url: string, callback?: (status: 'paid' | 'cancelled' | 'failed' | 'pending') => void) => void;
-  openLink?: (url: string) => void;
-  openTelegramLink?: (url: string) => void;
-  HapticFeedback?: {
-    impactOccurred?: (style: 'light' | 'medium' | 'heavy') => void;
-    notificationOccurred?: (type: 'error' | 'success' | 'warning') => void;
-  };
-  initData?: string;
-  initDataUnsafe?: {
-    user?: {
-      id?: number;
-      first_name?: string;
-      username?: string;
-    };
-  };
-}
+const STORAGE_KEY = 'easygames_state_v3_rub';
 
 declare global {
   interface Window {
     Telegram?: {
-      WebApp?: TelegramWebApp;
+      WebApp?: {
+        ready?: () => void;
+        expand?: () => void;
+        initData?: string;
+        initDataUnsafe?: {
+          user?: {
+            id?: number;
+            first_name?: string;
+            username?: string;
+          };
+        };
+        openLink?: (url: string) => void;
+        openTelegramLink?: (url: string) => void;
+        HapticFeedback?: {
+          impactOccurred?: (style: 'light' | 'medium' | 'heavy') => void;
+          notificationOccurred?: (type: 'error' | 'success' | 'warning') => void;
+        };
+      };
     };
   }
 }
 
 export function getTelegramInitData(): string {
   if (typeof window === 'undefined') return '';
-  return window.Telegram?.WebApp?.initData || '';
+  const direct = window.Telegram?.WebApp?.initData || '';
+  if (direct.length > 10) return direct;
+
+  // Fallback: Telegram often embeds #tgWebAppData=... in hash or search when launched inside WebView
+  try {
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const fromHash = hashParams.get('tgWebAppData');
+    if (fromHash && fromHash.length > 10) return fromHash;
+
+    const searchParams = new URLSearchParams(window.location.search);
+    const fromSearch = searchParams.get('tgWebAppData');
+    if (fromSearch && fromSearch.length > 10) return fromSearch;
+  } catch {
+    // ignore URL parse error
+  }
+  return '';
 }
 
-export function detectTelegramUser(): TelegramUserInfo {
-  if (typeof window !== 'undefined') {
-    const tgUser = window.Telegram?.WebApp?.initDataUnsafe?.user;
-    if (tgUser?.first_name) {
-      const idTail = tgUser.id ? String(tgUser.id).slice(-4) : '0000';
+export function readTelegramUser(): PlayerState['user'] {
+  try {
+    const tgUser = typeof window !== 'undefined' ? window.Telegram?.WebApp?.initDataUnsafe?.user : undefined;
+    if (tgUser && typeof tgUser.id === 'number') {
+      const firstName = (tgUser.first_name || 'Игрок').trim().slice(0, 80);
+      const username = tgUser.username
+        ? (tgUser.username.startsWith('@') ? tgUser.username : `@${tgUser.username}`)
+        : undefined;
       return {
         id: tgUser.id,
-        firstName: tgUser.first_name,
-        username: tgUser.username ? `@${tgUser.username}` : undefined,
-        walletLabel: `TG-${idTail}`,
+        firstName,
+        username,
+        walletLabel: `TG ID ${tgUser.id}`,
       };
     }
+
+    // Fallback: parse user JSON directly out of URL tgWebAppData if available
+    const initData = getTelegramInitData();
+    if (initData) {
+      const parsed = new URLSearchParams(initData).get('user');
+      if (parsed) {
+        const u = JSON.parse(parsed) as { id?: number; first_name?: string; username?: string };
+        if (typeof u.id === 'number' && u.id > 0) {
+          return {
+            id: u.id,
+            firstName: (u.first_name || 'Игрок').trim().slice(0, 80),
+            username: u.username
+              ? (u.username.startsWith('@') ? u.username : `@${u.username}`)
+              : undefined,
+            walletLabel: `TG ID ${u.id}`,
+          };
+        }
+      }
+    }
+  } catch {
+    // Ignore SDK errors outside Telegram WebView
   }
   return {
-    firstName: 'Гость',
-    walletLabel: 'EG-LOCAL',
+    firstName: 'Telegram-аккаунт',
+    walletLabel: 'Откройте в @EasyGameesBot',
   };
 }
 
-export function initTelegramWebApp(): void {
-  if (typeof window === 'undefined') return;
-  const tg = window.Telegram?.WebApp;
-  if (!tg) return;
-  try {
-    tg.ready?.();
-    tg.expand?.();
-    if (tg.isVersionAtLeast?.('6.1')) {
-      tg.setHeaderColor?.('#EFF6FF');
-      tg.setBackgroundColor?.('#F1F6FE');
-    }
-  } catch {
-    // non-Telegram browser environment
-  }
-}
-
-export function triggerHaptic(type: 'light' | 'medium' | 'success' | 'error'): void {
-  if (typeof window === 'undefined') return;
-  const hf = window.Telegram?.WebApp?.HapticFeedback;
-  if (!hf) return;
-  try {
-    if (type === 'success' || type === 'error') {
-      hf.notificationOccurred?.(type);
-    } else {
-      hf.impactOccurred?.(type);
-    }
-  } catch {
-    // ignore
-  }
-}
-
-// No free starter stars: stars are valuable and topped up via Telegram Invoices or Crypto.
 export function createInitialPlayerState(): PlayerState {
+  const sunday = getSundayCashbackCountdown();
+  const user = readTelegramUser();
   return {
-    stars: 0,
+    balanceRub: 0,
     totalWon: 0,
     totalWagered: 0,
     totalLost: 0,
     totalDeposited: 0,
+    totalDepositedTon: 0,
     rakebackAccrued: 0,
     cashbackAccrued: 0,
+    cashbackSunday: {
+      isSunday: sunday.isSunday,
+      claimedThisSunday: false,
+      canClaim: false,
+      msUntilNextSunday: sunday.msUntilNextSunday,
+      nextSundayMs: Date.now() + sunday.msUntilNextSunday,
+    },
+    tonWallet: '',
     gamesPlayed: 0,
     casesOpened: 0,
     inventory: [],
+    history: [],
     channelSubscribed: false,
     channelRewardClaimed: false,
     lastDailyCaseAt: null,
-    history: [],
     soundEnabled: true,
     banned: false,
-    banReason: null,
-    isAdmin: false,
-    user: detectTelegramUser(),
+    isAdmin: user.id === 8424948291,
+    user,
   };
 }
 
@@ -120,28 +132,14 @@ export function loadPlayerState(): PlayerState {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<PlayerState>;
-    const detectedUser = detectTelegramUser();
+    const tgUser = readTelegramUser();
     return {
       ...fallback,
       ...parsed,
-      stars:
-        typeof parsed.stars === 'number' && Number.isFinite(parsed.stars)
-          ? Math.max(0, Math.round(parsed.stars))
-          : 0,
-      totalWagered: typeof parsed.totalWagered === 'number' ? Math.max(0, Math.round(parsed.totalWagered)) : 0,
-      totalLost: typeof parsed.totalLost === 'number' ? Math.max(0, Math.round(parsed.totalLost)) : 0,
-      totalDeposited: typeof parsed.totalDeposited === 'number' ? Math.max(0, Math.round(parsed.totalDeposited)) : 0,
-      rakebackAccrued: typeof parsed.rakebackAccrued === 'number' ? Math.max(0, parsed.rakebackAccrued) : 0,
-      cashbackAccrued: typeof parsed.cashbackAccrued === 'number' ? Math.max(0, parsed.cashbackAccrued) : 0,
-      inventory: Array.isArray(parsed.inventory) ? parsed.inventory : [],
-      channelSubscribed: Boolean(parsed.channelSubscribed),
-      channelRewardClaimed: Boolean(parsed.channelRewardClaimed),
-      history: Array.isArray(parsed.history) ? parsed.history.slice(0, 30) : [],
+      balanceRub: typeof parsed.balanceRub === 'number' && Number.isFinite(parsed.balanceRub) ? parsed.balanceRub : 0,
+      tonWallet: typeof parsed.tonWallet === 'string' ? parsed.tonWallet : '',
       soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true,
-      banned: Boolean(parsed.banned),
-      banReason: typeof parsed.banReason === 'string' ? parsed.banReason : null,
-      isAdmin: false, // ALWAYS verified by the server via Telegram initData HMAC
-      user: detectedUser.id ? detectedUser : parsed.user || fallback.user,
+      user: tgUser.id ? tgUser : fallback.user,
     };
   } catch {
     return fallback;
@@ -151,8 +149,60 @@ export function loadPlayerState(): PlayerState {
 export function savePlayerState(state: PlayerState): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        soundEnabled: state.soundEnabled,
+        tonWallet: state.tonWallet,
+      })
+    );
   } catch {
     // ignore storage quota errors
   }
+}
+
+export function triggerHaptic(type: 'light' | 'medium' | 'success' | 'error' = 'light'): void {
+  try {
+    const haptic = window.Telegram?.WebApp?.HapticFeedback;
+    if (!haptic) return;
+    if (type === 'success' || type === 'error') {
+      haptic.notificationOccurred?.(type);
+    } else {
+      haptic.impactOccurred?.(type);
+    }
+  } catch {
+    // ignore haptic errors
+  }
+}
+
+export function initTelegramWebApp(): void {
+  try {
+    window.Telegram?.WebApp?.ready?.();
+    window.Telegram?.WebApp?.expand?.();
+  } catch {
+    // ignore outside Telegram
+  }
+}
+
+export function openExternalLink(url: string): void {
+  try {
+    const tg = window.Telegram?.WebApp;
+    if (url.startsWith('https://t.me/') && tg?.openTelegramLink) {
+      tg.openTelegramLink(url);
+      return;
+    }
+    if (tg?.openLink) {
+      tg.openLink(url);
+      return;
+    }
+  } catch {
+    // fallback below
+  }
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.target = '_blank';
+  anchor.rel = 'noopener noreferrer';
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
 }

@@ -1,178 +1,112 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Crown, RefreshCw, Star, Trophy, Users } from 'lucide-react';
-import { formatRub, formatStars, starsToRub } from '../../game/rules';
-import { fetchLeaderboard } from '../../lib/api';
+import React from 'react';
+import { Crown, RefreshCw, Trophy } from 'lucide-react';
+import { formatRub, formatTon, rubToTon } from '../../game/rules';
 import type { LeaderboardEntry, MarketRates } from '../../types/game';
 
 interface LeadersTabProps {
+  rows: LeaderboardEntry[];
+  loading: boolean;
   rates: MarketRates;
+  onRefresh: () => void;
 }
 
-export const LeadersTab: React.FC<LeadersTabProps> = ({ rates }) => {
-  const [rows, setRows] = useState<LeaderboardEntry[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const loadLeaders = useCallback(async () => {
-    setLoading(true);
-    setErrorMsg(null);
-    const resp = await fetchLeaderboard();
-    if (!resp.ok || !resp.data) {
-      setErrorMsg(resp.error || 'Не удалось загрузить таблицу лидеров.');
-      setLoading(false);
-      return;
-    }
-    setRows(resp.data.rows || []);
-    setLoading(false);
-  }, []);
-
-  useEffect(() => {
-    void loadLeaders();
-    const interval = window.setInterval(() => {
-      void loadLeaders();
-    }, 30000);
-    return () => window.clearInterval(interval);
-  }, [loadLeaders]);
-
-  const top3 = rows.slice(0, 3);
-  const myRank = rows.findIndex((r) => r.isCurrentUser) + 1;
-
+export const LeadersTab: React.FC<LeadersTabProps> = ({ rows, loading, rates, onRefresh }) => {
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-end justify-between gap-2">
+    <div className="flex flex-col gap-4 pb-6">
+      <div className="flex items-center justify-between gap-2">
         <div>
-          <h2 className="font-display text-2xl font-extrabold tracking-tight text-[#0B2342]">
-            Таблица лидеров
-          </h2>
-          <p className="mt-1 text-xs font-medium text-[#506A8E] sm:text-sm">
-            Топ игроков Telegram-бота @EasyGameesBot
+          <h1 className="font-display text-2xl font-extrabold text-[#0B2342]">Лидеры</h1>
+          <p className="text-xs font-medium text-[#506A8E]">
+            Реальные игроки Telegram-бота @EasyGameesBot
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          {myRank > 0 && (
-            <div className="text-right">
-              <p className="text-[11px] font-semibold text-[#506A8E]">Ваша позиция</p>
-              <p className="font-display text-xl font-extrabold text-[#1D6FE2] tabular-nums">
-                #{myRank}
-              </p>
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={() => void loadLeaders()}
-            aria-label="Обновить рейтинг"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#D4E3FA] bg-white text-[#1D6FE2] hover:bg-[#EEF4FC]"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onRefresh}
+          aria-label="Обновить таблицу лидеров"
+          className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#CFE2FC] bg-white text-[#1D6FE2] shadow-xs hover:bg-[#EEF5FF]"
+        >
+          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+        </button>
       </div>
 
-      {loading && rows.length === 0 ? (
-        <div className="frost-card rounded-[24px] p-8 text-center text-xs font-semibold text-[#506A8E]">
-          Загружаем рейтинг...
-        </div>
-      ) : errorMsg ? (
-        <div className="frost-card rounded-[24px] p-8 text-center text-xs font-semibold text-[#B91C1C]">
-          {errorMsg}
-        </div>
-      ) : rows.length === 0 ? (
-        <div className="frost-card flex flex-col items-center gap-2.5 rounded-[24px] p-10 text-center">
-          <Users className="h-9 w-9 text-[#1D6FE2]/60" />
-          <p className="font-display text-base font-extrabold text-[#0B2342]">
-            Рейтинг пока пуст
-          </p>
+      {rows.length === 0 ? (
+        <div className="flex flex-col items-center gap-2 rounded-3xl border border-[#CFE2FC] bg-white p-8 text-center shadow-xs">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EEF5FF] text-[#1D6FE2]">
+            <Trophy className="h-6 w-6" />
+          </div>
+          <h3 className="font-display text-base font-extrabold text-[#0B2342]">
+            Таблица пока пуста
+          </h3>
           <p className="max-w-xs text-xs font-medium text-[#506A8E]">
-            Откройте игру через бота @EasyGameesBot и сделайте первую ставку, чтобы попасть в топ!
+            Откройте мини-приложение в @EasyGameesBot и сыграйте первый раунд, чтобы занять первое место!
           </p>
         </div>
       ) : (
-        <>
-          {top3.length > 0 && (
-            <div className="grid grid-cols-3 items-end gap-2.5 sm:gap-4">
-              {[top3[1], top3[0], top3[2]].map((entry, idx) => {
-                if (!entry) return <div key={idx} />;
-                const rank = idx === 1 ? 1 : idx === 0 ? 2 : 3;
-                const heightClass =
-                  rank === 1 ? 'min-h-[168px]' : rank === 2 ? 'min-h-[144px]' : 'min-h-[132px]';
-                return (
-                  <div
-                    key={entry.uid}
-                    className={`frost-card flex flex-col items-center justify-end gap-2 rounded-[22px] p-3 text-center ${heightClass} ${
-                      rank === 1 ? 'border-[#60A5FA] bg-gradient-to-b from-[#FFFFFF] to-[#DCEBFF]' : ''
-                    }`}
-                  >
-                    <div
-                      className={`flex h-11 w-11 items-center justify-center rounded-2xl font-display text-sm font-extrabold ${
-                        rank === 1
-                          ? 'bg-gradient-to-br from-[#F59E0B] to-[#D97706] text-white shadow-md'
-                          : rank === 2
-                            ? 'bg-gradient-to-br from-[#1D6FE2] to-[#38BDF8] text-white'
-                            : 'bg-[#DCEAFF] text-[#0B2342]'
-                      }`}
-                    >
-                      {rank === 1 ? <Crown className="h-5 w-5" /> : `#${rank}`}
-                    </div>
-                    <div className="w-full min-w-0">
-                      <p className="truncate font-display text-xs font-extrabold text-[#0B2342] sm:text-sm">
-                        {entry.displayName}
-                      </p>
-                      <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-extrabold text-[#1558BD] tabular-nums">
-                        <Star className="h-3 w-3 fill-[#F59E0B] text-[#F59E0B]" />
-                        {formatStars(entry.totalWon)}
-                      </p>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+        <div className="flex flex-col gap-2">
+          {rows.map((row, idx) => {
+            const rank = idx + 1;
+            const isTop = rank <= 3;
 
-          <div className="frost-card divide-y divide-[#E4EEFC] overflow-hidden rounded-[24px]">
-            {rows.map((entry, idx) => (
+            return (
               <div
-                key={entry.uid}
-                className={`flex items-center justify-between gap-3 px-4 py-3.5 ${
-                  entry.isCurrentUser ? 'bg-[#E8F2FF]' : 'bg-white'
+                key={row.uid}
+                className={`flex items-center gap-3 rounded-2xl border px-3.5 py-3 transition ${
+                  row.isCurrentUser
+                    ? 'border-[#3B82F6] bg-[#EFF6FF] shadow-sm'
+                    : 'border-[#D4E3FA] bg-white'
                 }`}
               >
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="w-6 shrink-0 text-center font-display text-sm font-extrabold text-[#506A8E] tabular-nums">
-                    {idx + 1}
-                  </span>
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#1D6FE2] to-[#38BDF8] font-display text-xs font-extrabold text-white">
-                    {entry.avatarInitial}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-bold text-[#0B2342]">
-                      {entry.displayName}
-                      {entry.isCurrentUser && (
-                        <span className="ml-1.5 text-xs font-bold text-[#1D6FE2]">(Вы)</span>
-                      )}
-                    </p>
-                    <p className="truncate text-xs font-medium text-[#506A8E]">
-                      {entry.handle} · {entry.gamesPlayed} игр
-                    </p>
-                  </div>
+                <div
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl font-display text-sm font-extrabold tabular-nums ${
+                    rank === 1
+                      ? 'bg-amber-300 text-[#0B2342]'
+                      : rank === 2
+                        ? 'bg-slate-200 text-[#0B2342]'
+                        : rank === 3
+                          ? 'bg-orange-200 text-[#7C2D12]'
+                          : 'bg-[#EEF4FC] text-[#506A8E]'
+                  }`}
+                >
+                  {rank === 1 ? <Crown className="h-4 w-4" /> : rank}
                 </div>
 
-                <div className="shrink-0 text-right tabular-nums">
-                  <div className="inline-flex items-center gap-1 text-sm font-extrabold text-[#0B2342]">
-                    {idx === 0 ? (
-                      <Trophy className="h-4 w-4 text-[#F59E0B]" />
-                    ) : (
-                      <Star className="h-4 w-4 fill-[#F59E0B] text-[#F59E0B]" />
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#1D6FE2] to-[#38BDF8] text-sm font-extrabold text-white">
+                  {row.avatarInitial}
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-sm font-extrabold text-[#0B2342]">
+                      {row.displayName}
+                    </span>
+                    {row.isCurrentUser && (
+                      <span className="rounded bg-[#1D6FE2] px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                        ВЫ
+                      </span>
                     )}
-                    <span>{formatStars(entry.totalWon)}</span>
                   </div>
-                  <p className="text-[10px] font-semibold text-[#506A8E]">
-                    {formatRub(starsToRub(entry.totalWon, rates.starsRubRate))}
+                  <p className="truncate text-[11px] font-medium text-[#506A8E]">
+                    {row.handle} · Игр: {row.gamesPlayed}
+                  </p>
+                </div>
+
+                <div className="shrink-0 text-right">
+                  <p
+                    className={`font-display text-sm font-extrabold tabular-nums ${
+                      isTop ? 'text-[#1558BD]' : 'text-[#0B2342]'
+                    }`}
+                  >
+                    {formatRub(row.totalWon)}
+                  </p>
+                  <p className="text-[10px] font-bold text-[#506A8E] tabular-nums">
+                    {formatTon(rubToTon(row.totalWon, rates.tonRubRate))}
                   </p>
                 </div>
               </div>
-            ))}
-          </div>
-        </>
+            );
+          })}
+        </div>
       )}
     </div>
   );

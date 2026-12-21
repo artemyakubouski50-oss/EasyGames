@@ -1,12 +1,20 @@
 import React, { useState } from 'react';
-import { Gift, Snowflake, Star } from 'lucide-react';
-import { calculateTowerMultiplier, formatMultiplier, formatStars } from '../../game/rules';
+import { Banknote, Gift, Snowflake } from 'lucide-react';
+import {
+  MIN_BET_RUB,
+  calculateTowerMultiplier,
+  formatMultiplier,
+  formatRub,
+  formatTon,
+  rubToTon,
+} from '../../game/rules';
 import { playClickSound, playLoseSound, playWinSound } from '../../utils/audio';
 import { triggerHaptic } from '../../utils/storage';
 import { GameModalShell } from '../GameModalShell';
 
 interface TowerGameProps {
-  stars: number;
+  balanceRub: number;
+  tonRubRate: number;
   soundEnabled: boolean;
   onToggleSound: () => void;
   onApplyResult: (gameTitle: string, delta: number, detail: string) => void;
@@ -17,7 +25,8 @@ const ROWS = 5;
 const BET_OPTIONS = [10, 25, 50, 100, 250];
 
 export const TowerGame: React.FC<TowerGameProps> = ({
-  stars,
+  balanceRub,
+  tonRubRate,
   soundEnabled,
   onToggleSound,
   onApplyResult,
@@ -33,8 +42,7 @@ export const TowerGame: React.FC<TowerGameProps> = ({
   const multiplier = calculateTowerMultiplier(currentRow);
 
   const start = () => {
-    if (bet < 10 || stars < bet) return;
-    // Lower win probability: rows 0-1 have 1 trap, higher rows (2-4) can have 2 traps
+    if (bet < MIN_BET_RUB || balanceRub < bet) return;
     const traps = Array.from({ length: ROWS }, (_, r) => {
       const trapCount = r >= 2 && Math.random() < 0.45 ? 2 : 1;
       const pool = [0, 1, 2];
@@ -50,7 +58,7 @@ export const TowerGame: React.FC<TowerGameProps> = ({
     setCurrentRow(0);
     setPhase('playing');
     setMessage('Этаж 1 из 5 — выбери надёжную плитку');
-    onApplyResult('Башня', -bet, `Ставка ${bet} ★`);
+    onApplyResult('Башня', -bet, `Ставка ${formatRub(bet)}`);
     playClickSound(soundEnabled);
     triggerHaptic('light');
   };
@@ -76,7 +84,7 @@ export const TowerGame: React.FC<TowerGameProps> = ({
     if (nextRow >= ROWS) {
       const payout = Math.round(bet * nextMult);
       setPhase('won');
-      setMessage(`Вершина взята! +${formatStars(payout)} ★ (${formatMultiplier(nextMult)})`);
+      setMessage(`Вершина взята! +${formatRub(payout)} (${formatMultiplier(nextMult)})`);
       onApplyResult('Башня', payout, `Финиш ${formatMultiplier(nextMult)}`);
       playWinSound(soundEnabled);
       triggerHaptic('success');
@@ -91,7 +99,7 @@ export const TowerGame: React.FC<TowerGameProps> = ({
     if (phase !== 'playing' || currentRow === 0) return;
     const payout = Math.round(bet * multiplier);
     setPhase('won');
-    setMessage(`Забрано ${formatStars(payout)} ★ (${formatMultiplier(multiplier)})`);
+    setMessage(`Забрано ${formatRub(payout)} (${formatMultiplier(multiplier)})`);
     onApplyResult('Башня', payout, `Вывод на ${formatMultiplier(multiplier)}`);
     playWinSound(soundEnabled);
     triggerHaptic('success');
@@ -101,7 +109,8 @@ export const TowerGame: React.FC<TowerGameProps> = ({
     <GameModalShell
       title="Башня"
       subtitle="5 этажей до ×2.79"
-      stars={stars}
+      balanceRub={balanceRub}
+      tonRubRate={tonRubRate}
       soundEnabled={soundEnabled}
       onToggleSound={onToggleSound}
       onClose={onClose}
@@ -160,18 +169,23 @@ export const TowerGame: React.FC<TowerGameProps> = ({
 
         <div className="flex flex-col gap-3 rounded-2xl border border-[#D4E3FA] bg-white p-4">
           <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#0B2342]">Ставка (от 10 ★)</span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-col">
+                <span className="text-xs font-bold text-[#0B2342]">Ставка (от {MIN_BET_RUB} ₽)</span>
+                <span className="text-[11px] font-semibold text-[#506A8E] tabular-nums">
+                  ≈ {formatTon(rubToTon(Math.max(MIN_BET_RUB, bet || 0), tonRubRate))}
+                </span>
+              </div>
               <input
                 type="number"
-                min={10}
+                min={MIN_BET_RUB}
                 disabled={phase === 'playing'}
                 value={bet || ''}
                 onChange={(e) => setBet(Math.max(0, Math.round(Number(e.target.value) || 0)))}
                 onBlur={() => {
-                  if (bet < 10) setBet(10);
+                  if (bet < MIN_BET_RUB) setBet(MIN_BET_RUB);
                 }}
-                aria-label="Своя ставка в звёздах"
+                aria-label="Своя ставка в рублях"
                 className="w-24 rounded-lg border border-[#C6DDFB] bg-[#F6FAFF] px-2.5 py-1 text-right text-xs font-extrabold text-[#0B2342] tabular-nums outline-none focus:border-[#1D6FE2]"
               />
             </div>
@@ -186,7 +200,7 @@ export const TowerGame: React.FC<TowerGameProps> = ({
                     bet === amount ? 'bg-[#1D6FE2] text-white' : 'bg-[#EEF4FC] text-[#0B2342]'
                   }`}
                 >
-                  {amount}
+                  {amount} ₽
                 </button>
               ))}
             </div>
@@ -199,24 +213,24 @@ export const TowerGame: React.FC<TowerGameProps> = ({
               onClick={cashOut}
               className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#059669] px-4 py-3 text-sm font-extrabold text-white shadow-md hover:bg-[#047857] disabled:bg-[#9FB5CE]"
             >
-              <Star className="h-4 w-4 fill-amber-300 text-amber-300" />
+              <Banknote className="h-4 w-4" />
               <span className="tabular-nums">
                 {currentRow === 0
                   ? 'Сделай первый шаг'
-                  : `Забрать ${formatStars(Math.round(bet * multiplier))} ★ (${formatMultiplier(multiplier)})`}
+                  : `Забрать ${formatRub(Math.round(bet * multiplier))} (${formatMultiplier(multiplier)})`}
               </span>
             </button>
           ) : (
             <button
               type="button"
-              disabled={bet < 10 || stars < bet}
+              disabled={bet < MIN_BET_RUB || balanceRub < bet}
               onClick={start}
               className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#1D6FE2] px-4 py-3 text-sm font-extrabold text-white shadow-md hover:bg-[#1558BD] disabled:bg-[#9FB5CE]"
             >
               <span className="tabular-nums">
                 {phase === 'idle'
-                  ? `Начать подъём · ${Math.max(10, bet || 0)} ★`
-                  : `Сыграть ещё · ${Math.max(10, bet || 0)} ★`}
+                  ? `Начать подъём · ${formatRub(Math.max(MIN_BET_RUB, bet || 0))}`
+                  : `Сыграть ещё · ${formatRub(Math.max(MIN_BET_RUB, bet || 0))}`}
               </span>
             </button>
           )}

@@ -16,7 +16,7 @@ export interface VerifiedTelegramUser {
 export function verifyTelegramInitData(
   initDataRaw: string | undefined | null,
   botToken: string | null,
-  maxAgeSeconds: number = 86400
+  maxAgeSeconds: number = 7 * 86400
 ): VerifiedTelegramUser | null {
   if (!initDataRaw || !botToken) return null;
   const trimmed = initDataRaw.trim();

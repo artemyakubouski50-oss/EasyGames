@@ -1,12 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Rocket, Star } from 'lucide-react';
-import { formatMultiplier, formatStars, rollCrashPoint } from '../../game/rules';
+import { Banknote, Rocket } from 'lucide-react';
+import {
+  MIN_BET_RUB,
+  formatMultiplier,
+  formatRub,
+  formatTon,
+  rollCrashPoint,
+  rubToTon,
+} from '../../game/rules';
 import { playClickSound, playLoseSound, playWinSound } from '../../utils/audio';
 import { triggerHaptic } from '../../utils/storage';
 import { GameModalShell } from '../GameModalShell';
 
 interface RocketGameProps {
-  stars: number;
+  balanceRub: number;
+  tonRubRate: number;
   soundEnabled: boolean;
   onToggleSound: () => void;
   onApplyResult: (gameTitle: string, delta: number, detail: string) => void;
@@ -16,7 +24,8 @@ interface RocketGameProps {
 const BET_OPTIONS = [10, 25, 50, 100, 250];
 
 export const RocketGame: React.FC<RocketGameProps> = ({
-  stars,
+  balanceRub,
+  tonRubRate,
   soundEnabled,
   onToggleSound,
   onApplyResult,
@@ -26,7 +35,7 @@ export const RocketGame: React.FC<RocketGameProps> = ({
   const [phase, setPhase] = useState<'idle' | 'flying' | 'cashed' | 'crashed'>('idle');
   const [multiplier, setMultiplier] = useState(1);
   const [history, setHistory] = useState<number[]>([1.42, 1.09, 2.18, 1.24, 1.65]);
-  const [message, setMessage] = useState('Запусти ракетку и успей забрать звёзды до взлёта');
+  const [message, setMessage] = useState('Запусти ракетку и успей забрать выигрыш до взлёта');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -43,7 +52,6 @@ export const RocketGame: React.FC<RocketGameProps> = ({
       const h = canvas.height;
       ctx.clearRect(0, 0, w, h);
 
-      // Frosty night sky gradient
       const bg = ctx.createLinearGradient(0, 0, 0, h);
       bg.addColorStop(0, '#07224D');
       bg.addColorStop(0.65, '#0F3E86');
@@ -51,7 +59,6 @@ export const RocketGame: React.FC<RocketGameProps> = ({
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, w, h);
 
-      // Distant stars & snow specks
       for (let i = 0; i < 32; i++) {
         const sx = (i * 73) % w;
         const sy = (i * 41) % (h - 28);
@@ -62,7 +69,6 @@ export const RocketGame: React.FC<RocketGameProps> = ({
         ctx.fill();
       }
 
-      // Subtle horizon grid
       ctx.strokeStyle = 'rgba(255,255,255,0.12)';
       ctx.lineWidth = 1;
       for (let y = h - 36; y > 24; y -= 42) {
@@ -72,7 +78,6 @@ export const RocketGame: React.FC<RocketGameProps> = ({
         ctx.stroke();
       }
 
-      // Trajectory curve
       const progress = Math.min(1, (mult - 1) / 4.2);
       const startX = 48;
       const startY = h - 38;
@@ -91,9 +96,7 @@ export const RocketGame: React.FC<RocketGameProps> = ({
       ctx.quadraticCurveTo(startX + (endX - startX) * 0.55, startY - 6, endX, endY);
       ctx.stroke();
 
-      // Area under curve
-      ctx.fillStyle =
-        state === 'crashed' ? 'rgba(248,113,113,0.18)' : 'rgba(56,189,248,0.18)';
+      ctx.fillStyle = state === 'crashed' ? 'rgba(248,113,113,0.18)' : 'rgba(56,189,248,0.18)';
       ctx.beginPath();
       ctx.moveTo(startX, startY);
       ctx.quadraticCurveTo(startX + (endX - startX) * 0.55, startY - 6, endX, endY);
@@ -101,7 +104,6 @@ export const RocketGame: React.FC<RocketGameProps> = ({
       ctx.closePath();
       ctx.fill();
 
-      // Rocket emblem
       ctx.save();
       ctx.translate(endX, endY);
       ctx.rotate(-0.48 - progress * 0.12);
@@ -114,13 +116,11 @@ export const RocketGame: React.FC<RocketGameProps> = ({
       ctx.closePath();
       ctx.fill();
 
-      // Nose & window
       ctx.fillStyle = state === 'crashed' ? '#DC2626' : '#38BDF8';
       ctx.beginPath();
       ctx.arc(1, 0, 4, 0, Math.PI * 2);
       ctx.fill();
 
-      // Flame
       if (state === 'flying') {
         ctx.fillStyle = '#FDE047';
         ctx.beginPath();
@@ -144,8 +144,10 @@ export const RocketGame: React.FC<RocketGameProps> = ({
   }, []);
 
   const startFlight = () => {
-    if (bet < 10 || stars < bet) {
-      setMessage(bet < 10 ? 'Минимальная ставка — 10 ★' : 'Недостаточно звёзд для запуска');
+    if (bet < MIN_BET_RUB || balanceRub < bet) {
+      setMessage(
+        bet < MIN_BET_RUB ? `Минимальная ставка — ${MIN_BET_RUB} ₽` : 'Недостаточно средств для запуска'
+      );
       return;
     }
     const crashPoint = rollCrashPoint();
@@ -153,7 +155,7 @@ export const RocketGame: React.FC<RocketGameProps> = ({
     setPhase('flying');
     setMultiplier(1);
     setMessage('Ракетка в полёте — нажми «Забрать» вовремя!');
-    onApplyResult('Ракетка', -bet, `Ставка ${bet} ★`);
+    onApplyResult('Ракетка', -bet, `Ставка ${formatRub(bet)}`);
     playClickSound(soundEnabled);
     triggerHaptic('light');
 
@@ -189,7 +191,7 @@ export const RocketGame: React.FC<RocketGameProps> = ({
     const payout = Math.round(bet * mult);
     setPhase('cashed');
     setHistory((prev) => [mult, ...prev].slice(0, 6));
-    setMessage(`Отлично! Забрано ${formatStars(payout)} ★ на ${formatMultiplier(mult)}`);
+    setMessage(`Отлично! Забрано ${formatRub(payout)} на ${formatMultiplier(mult)}`);
     onApplyResult('Ракетка', payout, `Вывод на ${formatMultiplier(mult)}`);
     playWinSound(soundEnabled);
     triggerHaptic('success');
@@ -199,7 +201,8 @@ export const RocketGame: React.FC<RocketGameProps> = ({
     <GameModalShell
       title="Ракетка"
       subtitle="Лови высокий множитель до улёта"
-      stars={stars}
+      balanceRub={balanceRub}
+      tonRubRate={tonRubRate}
       soundEnabled={soundEnabled}
       onToggleSound={onToggleSound}
       onClose={onClose}
@@ -210,9 +213,7 @@ export const RocketGame: React.FC<RocketGameProps> = ({
             <span
               key={idx}
               className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-bold tabular-nums ${
-                item >= 2
-                  ? 'bg-[#DCEAFF] text-[#1558BD]'
-                  : 'bg-[#E8EFF8] text-[#506A8E]'
+                item >= 2 ? 'bg-[#DCEAFF] text-[#1558BD]' : 'bg-[#E8EFF8] text-[#506A8E]'
               }`}
             >
               {formatMultiplier(item)}
@@ -246,18 +247,23 @@ export const RocketGame: React.FC<RocketGameProps> = ({
 
         <div className="flex flex-col gap-3 rounded-2xl border border-[#D4E3FA] bg-white p-4">
           <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#0B2342]">Ставка (от 10 ★)</span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-col">
+                <span className="text-xs font-bold text-[#0B2342]">Ставка (от {MIN_BET_RUB} ₽)</span>
+                <span className="text-[11px] font-semibold text-[#506A8E] tabular-nums">
+                  ≈ {formatTon(rubToTon(Math.max(MIN_BET_RUB, bet || 0), tonRubRate))}
+                </span>
+              </div>
               <input
                 type="number"
-                min={10}
+                min={MIN_BET_RUB}
                 disabled={phase === 'flying'}
                 value={bet || ''}
                 onChange={(e) => setBet(Math.max(0, Math.round(Number(e.target.value) || 0)))}
                 onBlur={() => {
-                  if (bet < 10) setBet(10);
+                  if (bet < MIN_BET_RUB) setBet(MIN_BET_RUB);
                 }}
-                aria-label="Своя ставка в звёздах"
+                aria-label="Своя ставка в рублях"
                 className="w-24 rounded-lg border border-[#C6DDFB] bg-[#F6FAFF] px-2.5 py-1 text-right text-xs font-extrabold text-[#0B2342] tabular-nums outline-none focus:border-[#1D6FE2]"
               />
             </div>
@@ -269,12 +275,10 @@ export const RocketGame: React.FC<RocketGameProps> = ({
                   disabled={phase === 'flying'}
                   onClick={() => setBet(amount)}
                   className={`rounded-lg px-2.5 py-1.5 text-xs font-bold transition tabular-nums ${
-                    bet === amount
-                      ? 'bg-[#1D6FE2] text-white'
-                      : 'bg-[#EEF4FC] text-[#0B2342] hover:bg-[#DCEAFF]'
+                    bet === amount ? 'bg-[#1D6FE2] text-white' : 'bg-[#EEF4FC] text-[#0B2342] hover:bg-[#DCEAFF]'
                   }`}
                 >
-                  {amount}
+                  {amount} ₽
                 </button>
               ))}
             </div>
@@ -286,23 +290,21 @@ export const RocketGame: React.FC<RocketGameProps> = ({
               onClick={cashOut}
               className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#059669] px-4 py-3 text-sm font-extrabold text-white shadow-md transition hover:bg-[#047857] active:scale-[0.98]"
             >
-              <Star className="h-4 w-4 fill-amber-300 text-amber-300" />
-              <span className="tabular-nums">
-                Забрать {formatStars(Math.round(bet * multiplier))} ★
-              </span>
+              <Banknote className="h-4 w-4" />
+              <span className="tabular-nums">Забрать {formatRub(Math.round(bet * multiplier))}</span>
             </button>
           ) : (
             <button
               type="button"
-              disabled={bet < 10 || stars < bet}
+              disabled={bet < MIN_BET_RUB || balanceRub < bet}
               onClick={startFlight}
               className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#1D6FE2] px-4 py-3 text-sm font-extrabold text-white shadow-md transition hover:bg-[#1558BD] active:scale-[0.98] disabled:bg-[#9FB5CE]"
             >
               <Rocket className="h-4 w-4" />
               <span className="tabular-nums">
                 {phase === 'idle'
-                  ? `Запустить · ${Math.max(10, bet || 0)} ★`
-                  : `Новый полёт · ${Math.max(10, bet || 0)} ★`}
+                  ? `Запустить · ${formatRub(Math.max(MIN_BET_RUB, bet || 0))}`
+                  : `Новый полёт · ${formatRub(Math.max(MIN_BET_RUB, bet || 0))}`}
               </span>
             </button>
           )}

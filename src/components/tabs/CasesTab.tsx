@@ -173,7 +173,9 @@ export const CasesTab: React.FC<CasesTabProps> = ({
         {CASES_CATALOG.map((caseCfg) => {
           const isDaily = Boolean(caseCfg.isDaily);
           const locked = isDaily && dailyRemaining > 0;
-          const previewPrizes = caseCfg.prizes.slice(0, 4);
+          const giftPrizes = caseCfg.prizes.filter((p) => !p.isCashOnly);
+          const featured = giftPrizes.length > 0 ? giftPrizes[giftPrizes.length - 1] : null;
+          const previewPrizes = (giftPrizes.length > 0 ? giftPrizes : caseCfg.prizes).slice(0, 4);
 
           return (
             <button
@@ -186,64 +188,88 @@ export const CasesTab: React.FC<CasesTabProps> = ({
                 setOpenQty(1);
                 setStatusError(null);
               }}
-              className="group relative flex flex-col overflow-hidden rounded-[24px] border border-[#CFE2FC] bg-white p-4 text-left shadow-[0_12px_28px_-18px_rgba(11,35,66,0.3)] transition hover:-translate-y-0.5 hover:border-[#60A5FA]"
+              className="group relative flex flex-col overflow-hidden rounded-[24px] border border-[#CFE2FC] bg-white text-left shadow-[0_14px_32px_-20px_rgba(11,35,66,0.35)] transition hover:-translate-y-0.5 hover:border-[#60A5FA]"
             >
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <span
-                    className="inline-block rounded-lg px-2 py-0.5 text-[10px] font-extrabold text-white"
-                    style={{ background: `linear-gradient(90deg, ${caseCfg.accentFrom}, ${caseCfg.accentTo})` }}
-                  >
+              {/* Glossy visual cover strip */}
+              <div
+                className="relative flex h-28 items-center justify-between overflow-hidden px-4"
+                style={{
+                  background: `linear-gradient(125deg, ${caseCfg.accentFrom}, ${caseCfg.accentTo})`,
+                }}
+              >
+                <div className="absolute inset-0 bg-[radial-gradient(circle_at_75%_30%,rgba(255,255,255,0.28),transparent_58%)]" />
+                <div className="relative z-10 min-w-0 pr-2">
+                  <span className="inline-block rounded-md bg-white/20 px-2 py-0.5 text-[10px] font-extrabold tracking-wide text-white backdrop-blur-xs">
                     {caseCfg.tag}
                   </span>
-                  <h3 className="mt-2 font-display text-lg font-extrabold text-[#0B2342]">
+                  <h3 className="mt-1.5 font-display text-xl font-extrabold text-white drop-shadow-xs">
                     {caseCfg.name}
                   </h3>
-                  <p className="text-xs font-medium text-[#506A8E]">{caseCfg.subtitle}</p>
+                  <p className="line-clamp-1 text-[11px] font-medium text-sky-100">
+                    {caseCfg.subtitle}
+                  </p>
                 </div>
 
-                <div className="shrink-0 rounded-xl bg-[#EEF5FF] px-3 py-1.5 text-right">
+                {featured ? (
+                  <div className="relative z-10 flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-white/20 p-1 shadow-lg ring-2 ring-white/40 backdrop-blur-xs transition-transform duration-300 group-hover:scale-105">
+                    <GiftEmojiBadge
+                      prizeId={featured.id}
+                      image={featured.image}
+                      icon={featured.icon}
+                      emoji={featured.emoji}
+                      alt={featured.name}
+                      size="lg"
+                    />
+                  </div>
+                ) : (
+                  <div className="relative z-10 flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-white/20 font-display text-3xl font-extrabold text-white shadow-lg ring-2 ring-white/40">
+                    ₽
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 p-3.5">
+                <div className="flex items-center gap-1.5 overflow-hidden">
+                  {previewPrizes.map((p) => (
+                    <div
+                      key={p.id}
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#DCEAFE] bg-[#F5F9FF] p-0.5"
+                    >
+                      <GiftEmojiBadge
+                        prizeId={p.id}
+                        image={p.image}
+                        icon={p.icon}
+                        emoji={p.emoji}
+                        alt={p.name}
+                        size="sm"
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                <div className="shrink-0 text-right">
                   {isDaily ? (
                     locked ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#506A8E] tabular-nums">
+                      <span className="inline-flex items-center gap-1 rounded-xl bg-[#EEF5FF] px-2.5 py-1.5 text-[11px] font-extrabold text-[#506A8E] tabular-nums">
                         <Clock className="h-3.5 w-3.5" />
                         {formatDurationMs(dailyRemaining)}
                       </span>
                     ) : (
-                      <span className="text-xs font-extrabold text-emerald-700">Бесплатно</span>
+                      <span className="inline-flex items-center gap-1 rounded-xl bg-emerald-50 px-3 py-1.5 text-xs font-extrabold text-emerald-700">
+                        <PackageOpen className="h-3.5 w-3.5" />
+                        Бесплатно
+                      </span>
                     )
                   ) : (
-                    <>
-                      <p className="text-sm font-extrabold text-[#0B2342] tabular-nums">
+                    <div className="rounded-xl bg-[#EEF5FF] px-3 py-1.5">
+                      <p className="text-xs font-extrabold text-[#0B2342] tabular-nums">
                         {formatRub(caseCfg.priceRub)}
                       </p>
                       <p className="text-[10px] font-bold text-[#1558BD] tabular-nums">
                         {formatTon(rubToTon(caseCfg.priceRub, rates.tonRubRate))}
                       </p>
-                    </>
+                    </div>
                   )}
-                </div>
-              </div>
-
-              <div className="mt-4 flex items-center gap-2 overflow-hidden">
-                {previewPrizes.map((p) => (
-                  <div
-                    key={p.id}
-                    className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-[#DCEAFE] bg-[#F5F9FF] p-1"
-                  >
-                    <GiftEmojiBadge
-                      prizeId={p.id}
-                      image={p.image}
-                      icon={p.icon}
-                      emoji={p.emoji}
-                      alt={p.name}
-                      size="md"
-                    />
-                  </div>
-                ))}
-                <div className="ml-auto inline-flex items-center gap-1 text-xs font-extrabold text-[#1D6FE2]">
-                  <PackageOpen className="h-4 w-4" />
-                  Открыть
                 </div>
               </div>
             </button>

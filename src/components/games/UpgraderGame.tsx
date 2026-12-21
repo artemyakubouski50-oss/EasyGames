@@ -70,7 +70,6 @@ export const UpgraderGame: React.FC<UpgraderGameProps> = ({
   const safeBet = Math.max(MIN_BET_RUB, bet || 0);
   const mult = Math.max(1.05, selectedGift.priceRub / safeBet);
   const chance = calculateUpgraderChance(mult);
-  const arcDeg = (chance / 100) * 360;
 
   const spin = () => {
     if (spinning || bet < MIN_BET_RUB || balanceRub < bet) return;
@@ -114,45 +113,73 @@ export const UpgraderGame: React.FC<UpgraderGameProps> = ({
     >
       <div className="flex flex-col gap-4">
         {/* Top wheel & selected NFT */}
-        <div className="flex flex-col items-center gap-4 rounded-3xl border border-[#C6DDFB] bg-white p-4 sm:flex-row sm:justify-around">
-          <div className="relative flex h-44 w-44 items-center justify-center">
+        <div className="flex flex-col items-center gap-5 rounded-3xl border border-[#C6DDFB] bg-gradient-to-b from-white to-[#F4F9FF] p-5 shadow-xs sm:flex-row sm:justify-around">
+          <div className="relative flex h-48 w-48 items-center justify-center">
+            <svg viewBox="0 0 200 200" className="h-full w-full -rotate-90 drop-shadow-sm">
+              <defs>
+                <linearGradient id="upgraderArc" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#38BDF8" />
+                  <stop offset="100%" stopColor="#1D6FE2" />
+                </linearGradient>
+              </defs>
+              <circle
+                cx="100"
+                cy="100"
+                r="82"
+                fill="none"
+                stroke="#E2EEFC"
+                strokeWidth="18"
+              />
+              <circle
+                cx="100"
+                cy="100"
+                r="82"
+                fill="none"
+                stroke="url(#upgraderArc)"
+                strokeWidth="18"
+                strokeLinecap="round"
+                strokeDasharray={`${(chance / 100) * (2 * Math.PI * 82)} ${2 * Math.PI * 82}`}
+                className="transition-all duration-300"
+              />
+              <circle cx="100" cy="100" r="66" fill="none" stroke="#CFE2FC" strokeWidth="1.5" strokeDasharray="3 5" />
+            </svg>
+
+            {/* Spinning pointer */}
             <div
-              className="h-full w-full rounded-full border-4 border-[#DCEAFE] shadow-inner"
-              style={{
-                background: `conic-gradient(#1D6FE2 0deg ${arcDeg}deg, #E8F0FC ${arcDeg}deg 360deg)`,
-              }}
-            />
-            {/* Pointer */}
-            <div
-              className="absolute inset-0"
+              className="pointer-events-none absolute inset-0"
               style={{
                 transform: `rotate(${angle}deg)`,
-                transition: spinning ? `transform ${SPEED_MS[speed]}ms cubic-bezier(0.12, 0.85, 0.2, 1)` : 'none',
+                transition: spinning ? `transform ${SPEED_MS[speed]}ms cubic-bezier(0.12, 0.86, 0.18, 1)` : 'none',
               }}
             >
-              <div className="absolute left-1/2 top-0 h-5 w-1.5 -translate-x-1/2 -translate-y-1 rounded-full bg-[#F59E0B] shadow" />
+              <div className="absolute left-1/2 top-1 -translate-x-1/2">
+                <div className="h-0 w-0 border-l-[7px] border-r-[7px] border-t-[16px] border-l-transparent border-r-transparent border-t-[#F59E0B] drop-shadow-[0_2px_4px_rgba(245,158,11,0.55)]" />
+              </div>
             </div>
-            <div className="absolute flex h-28 w-28 flex-col items-center justify-center rounded-full bg-white shadow-md">
-              <span className="text-[10px] font-bold uppercase text-[#506A8E]">Шанс</span>
+
+            <div className="absolute flex h-28 w-28 flex-col items-center justify-center rounded-full border border-[#DCEAFE] bg-white shadow-[0_10px_24px_-10px_rgba(11,35,66,0.22)]">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#506A8E]">Шанс</span>
               <span className="font-display text-2xl font-extrabold text-[#1558BD] tabular-nums">
                 {chance.toFixed(1)}%
               </span>
-              <span className="text-[10px] font-bold text-[#506A8E] tabular-nums">
+              <span className="mt-0.5 rounded-md bg-[#EBF3FF] px-1.5 py-0.5 text-[10px] font-extrabold text-[#0B4A99] tabular-nums">
                 ×{mult.toFixed(2)}
               </span>
             </div>
           </div>
 
           <div className="flex flex-col items-center text-center">
-            <GiftEmojiBadge
-              prizeId={selectedGift.id}
-              image={selectedGift.image}
-              icon={selectedGift.icon}
-              emoji={selectedGift.emoji}
-              alt={selectedGift.name}
-              size="xl"
-            />
-            <h3 className="mt-2 font-display text-base font-extrabold text-[#0B2342]">
+            <div className={`rounded-3xl border p-2 shadow-sm ${rarityStyles(selectedGift.rarity).bgClass} ${rarityStyles(selectedGift.rarity).glowClass}`}>
+              <GiftEmojiBadge
+                prizeId={selectedGift.id}
+                image={selectedGift.image}
+                icon={selectedGift.icon}
+                emoji={selectedGift.emoji}
+                alt={selectedGift.name}
+                size="xl"
+              />
+            </div>
+            <h3 className="mt-2.5 font-display text-base font-extrabold text-[#0B2342]">
               {selectedGift.name}
             </h3>
             <p className="text-xs font-extrabold text-[#1558BD] tabular-nums">
@@ -160,8 +187,10 @@ export const UpgraderGame: React.FC<UpgraderGameProps> = ({
             </p>
             {(rates.giftTrends[selectedGift.id] || 0) !== 0 && (
               <span
-                className={`mt-1 inline-flex items-center gap-0.5 text-[10px] font-bold tabular-nums ${
-                  (rates.giftTrends[selectedGift.id] || 0) > 0 ? 'text-emerald-600' : 'text-rose-600'
+                className={`mt-1 inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                  (rates.giftTrends[selectedGift.id] || 0) > 0
+                    ? 'bg-emerald-50 text-emerald-600'
+                    : 'bg-rose-50 text-rose-600'
                 }`}
               >
                 {(rates.giftTrends[selectedGift.id] || 0) > 0 ? (

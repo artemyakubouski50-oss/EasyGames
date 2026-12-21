@@ -28,22 +28,40 @@ declare global {
   }
 }
 
+const INIT_DATA_SESSION_KEY = 'easygames_tg_init_data';
+
 export function getTelegramInitData(): string {
   if (typeof window === 'undefined') return '';
   const direct = window.Telegram?.WebApp?.initData || '';
-  if (direct.length > 10) return direct;
+  if (direct.length > 10) {
+    try {
+      window.sessionStorage.setItem(INIT_DATA_SESSION_KEY, direct);
+    } catch {
+      // ignore storage errors
+    }
+    return direct;
+  }
 
   // Fallback: Telegram often embeds #tgWebAppData=... in hash or search when launched inside WebView
   try {
     const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
     const fromHash = hashParams.get('tgWebAppData');
-    if (fromHash && fromHash.length > 10) return fromHash;
+    if (fromHash && fromHash.length > 10) {
+      window.sessionStorage.setItem(INIT_DATA_SESSION_KEY, fromHash);
+      return fromHash;
+    }
 
     const searchParams = new URLSearchParams(window.location.search);
     const fromSearch = searchParams.get('tgWebAppData');
-    if (fromSearch && fromSearch.length > 10) return fromSearch;
+    if (fromSearch && fromSearch.length > 10) {
+      window.sessionStorage.setItem(INIT_DATA_SESSION_KEY, fromSearch);
+      return fromSearch;
+    }
+
+    const cached = window.sessionStorage.getItem(INIT_DATA_SESSION_KEY) || '';
+    if (cached.length > 10) return cached;
   } catch {
-    // ignore URL parse error
+    // ignore URL/storage errors
   }
   return '';
 }

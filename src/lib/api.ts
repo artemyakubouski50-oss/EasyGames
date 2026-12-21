@@ -125,14 +125,16 @@ export async function checkServerSubscription(): Promise<{
   return apiRequest('/api/telegram/check-subscription', { method: 'POST' });
 }
 
-export async function createTonDepositIntent(
-  rubAmount: number,
-  senderWallet?: string
-): Promise<{
+export async function createTonDepositIntent(params: {
+  tonAmount?: number;
+  rubAmount?: number;
+  senderWallet?: string;
+}): Promise<{
   configured: boolean;
   payload: string;
   address: string;
   tonAmount: number;
+  nanoTon: string;
   rubAmount: number;
   tonRubRate: number;
   comment: string;
@@ -141,7 +143,7 @@ export async function createTonDepositIntent(
 }> {
   return apiRequest('/api/payments/ton-intent', {
     method: 'POST',
-    body: JSON.stringify({ rubAmount, senderWallet }),
+    body: JSON.stringify(params),
   });
 }
 
@@ -179,8 +181,10 @@ export interface AdminOverviewUser {
   gamesPlayed: number;
   casesOpened: number;
   inventoryCount: number;
+  channelSubscribed?: boolean;
   banned: boolean;
   banReason: string;
+  createdAt?: number;
   lastSeenAt: number;
 }
 

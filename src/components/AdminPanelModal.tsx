@@ -128,13 +128,17 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   };
 
   const filteredUsers = (data?.users || []).filter((u) => {
-    const q = search.trim().toLowerCase();
-    if (!q) return true;
+    const raw = search.trim().toLowerCase();
+    if (!raw) return true;
+    const clean = raw.replace(/^@+/, '');
+    const uname = (u.username || '').toLowerCase();
+    const unameClean = uname.replace(/^@+/, '');
     return (
-      String(u.telegramId).includes(q) ||
-      u.firstName.toLowerCase().includes(q) ||
-      u.username.toLowerCase().includes(q) ||
-      u.tonWallet.toLowerCase().includes(q)
+      String(u.telegramId).includes(clean) ||
+      u.firstName.toLowerCase().includes(raw) ||
+      uname.includes(raw) ||
+      unameClean.includes(clean) ||
+      u.tonWallet.toLowerCase().includes(raw)
     );
   });
 
@@ -180,8 +184,13 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-5">
           {error && (
-            <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
-              {error}
+            <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs font-semibold text-rose-700">
+              <p>{error}</p>
+              {!data && (
+                <p className="mt-1 text-[11px] font-medium text-rose-600">
+                  Убедитесь, что приложение открыто через кнопку «Играть» внутри @EasyGameesBot под аккаунтом ID 8424948291, а сервер запущен на этом домене.
+                </p>
+              )}
             </div>
           )}
           {notice && (
@@ -282,10 +291,17 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                       type="text"
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
-                      placeholder="Поиск по ID, имени, @username или TON-кошельку..."
+                      placeholder="Поиск по @username, ID, имени или TON-кошельку..."
                       className="w-full rounded-xl border border-[#C6DDFB] bg-white py-2.5 pl-9 pr-3 text-xs font-semibold text-[#0B2342] outline-none focus:border-[#1D6FE2]"
                     />
                   </div>
+                  {filteredUsers.length === 0 && (
+                    <div className="rounded-2xl border border-[#D4E3FA] bg-white p-5 text-center text-xs font-semibold text-[#506A8E]">
+                      {data.users.length === 0
+                        ? 'Подписчиков пока нет. Как только игрок нажмёт /start в @EasyGameesBot, он появится здесь автоматически.'
+                        : 'По этому запросу никто не найден.'}
+                    </div>
+                  )}
 
                   {selectedUser && (
                     <div className="rounded-2xl border border-[#93C5FD] bg-white p-4 shadow-sm">
@@ -385,6 +401,11 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                                 {u.username}
                               </span>
                             )}
+                            {u.channelSubscribed && (
+                              <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-700">
+                                Канал ✓
+                              </span>
+                            )}
                             {u.banned && (
                               <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-extrabold text-rose-700">
                                 БАН
@@ -402,13 +423,36 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                             </p>
                           )}
                         </div>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => setSelectedUser(u)}
+                            onClick={() => {
+                              setSelectedUser(u);
+                              setBalanceMode('add');
+                            }}
+                            className="rounded-lg bg-emerald-50 px-2 py-1.5 text-[11px] font-extrabold text-emerald-700 hover:bg-emerald-100"
+                          >
+                            + ₽
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedUser(u);
+                              setBalanceMode('sub');
+                            }}
+                            className="rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] font-extrabold text-amber-800 hover:bg-amber-100"
+                          >
+                            − ₽
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedUser(u);
+                              setBalanceMode('set');
+                            }}
                             className="rounded-lg bg-[#EBF3FF] px-2.5 py-1.5 text-[11px] font-extrabold text-[#1558BD] hover:bg-[#DCEAFF]"
                           >
-                            Баланс
+                            = Баланс
                           </button>
                           {u.telegramId !== data.adminId && (
                             <button

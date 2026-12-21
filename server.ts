@@ -63,6 +63,25 @@ function getToncenterApiKey(): string | null {
   return raw && raw.length > 6 ? raw : null;
 }
 
+function getPublicWebAppUrl(fallbackOrigin?: string): string {
+  const candidates = [process.env.WEBAPP_URL, process.env.APP_URL, fallbackOrigin];
+  for (const raw of candidates) {
+    const val = (raw || '').trim().replace(/\/+$/, '');
+    if (!val || val === 'MY_APP_URL') continue;
+    if (/^https?:\/\//i.test(val)) return val;
+  }
+  return 'https://easy-games-neon.vercel.app';
+}
+
+function getChannelUrl(): string {
+  const raw = (process.env.TELEGRAM_CHANNEL_URL || '').trim();
+  if (/^https?:\/\/(t\.me|telegram\.me)\//i.test(raw)) return raw;
+  const username = getChannelUsername().replace(/^@/, '');
+  return `https://t.me/${username}`;
+}
+
+let botPollingActive = false;
+
 async function telegramApi(method: string, payload: Record<string, unknown> = {}) {
   const token = getBotToken();
   if (!token) return null;
@@ -302,12 +321,30 @@ async function startServer() {
   // Initialize DB file early
   getDb();
 
+  // Dynamic TonConnect manifest so Tonkeeper / Telegram Wallet / MyTonWallet connect cleanly
+  app.get('/tonconnect-manifest.json', (req, res) => {
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
+    const origin = host ? `${proto}://${host}` : undefined;
+    const appUrl = getPublicWebAppUrl(origin);
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.json({
+      url: appUrl,
+      name: 'EasyGames',
+      iconUrl: `${appUrl}/easygames-icon.jpg`,
+    });
+  });
+
   // Safe platform status (never exposes secrets)
-  app.get('/api/bot/status', async (_req, res) => {
+  app.get('/api/bot/status', async (req, res) => {
     const token = getBotToken();
     const channel = getChannelUsername();
     const tonAddress = getTonAddress();
     const rates = await fetchMarketRates();
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
+    const webAppUrl = getPublicWebAppUrl(host ? `${proto}://${host}` : undefined);
 
     if (!token) {
       res.json({
@@ -316,6 +353,8 @@ async function startServer() {
         tonAddress,
         tonRubRate: rates.tonRubRate,
         cryptoConfigured: true,
+        webAppUrl,
+        botPollingActive,
       });
       return;
     }
@@ -333,6 +372,8 @@ async function startServer() {
           tonAddress,
           tonRubRate: rates.tonRubRate,
           cryptoConfigured: true,
+          webAppUrl,
+          botPollingActive,
         });
         return;
       }
@@ -342,6 +383,8 @@ async function startServer() {
         tonAddress,
         tonRubRate: rates.tonRubRate,
         cryptoConfigured: true,
+        webAppUrl,
+        botPollingActive,
       });
     } catch {
       res.json({
@@ -350,6 +393,8 @@ async function startServer() {
         tonAddress,
         tonRubRate: rates.tonRubRate,
         cryptoConfigured: true,
+        webAppUrl,
+        botPollingActive,
       });
     }
   });
@@ -702,14 +747,34 @@ async function startServer() {
   // =========================================================================
   // TON-ONLY DEPOSITS (Tonkeeper / Wallet -> UQBSWPH6iPhsB7A67czIBlBOCqyeoYgJFOHyTnPLT2zSTxyN)
   // =========================================================================
+  // TON-ONLY DEPOSITS (TonConnect / Tonkeeper / Wallet -> UQBSWPH6iPhsB7A67czIBlBOCqyeoYgJFOHyTnPLT2zSTxyN)
+  // Accepts either exact `tonAmount` (like in the reference video) or `rubAmount`.
   app.post('/api/payments/ton-intent', async (req, res) => {
     const verified = getVerifiedUser(req);
-    const rubRaw = Number(req.body?.rubAmount);
-    const rubAmount = Number.isFinite(rubRaw) ? round2(rubRaw) : 0;
     const senderWalletRaw = typeof req.body?.senderWallet === 'string' ? req.body.senderWallet.trim() : '';
+    const rates = await fetchMarketRates();
 
-    if (rubAmount < MIN_DEPOSIT_RUB || rubAmount > 1_000_000) {
-      res.status(400).json({ error: `Сумма пополнения должна быть от ${MIN_DEPOSIT_RUB} до 1 000 000 ₽.` });
+    const tonRaw = Number(req.body?.tonAmount);
+    const rubRaw = Number(req.body?.rubAmount);
+    let tonAmount = 0;
+    let rubAmount = 0;
+
+    if (Number.isFinite(tonRaw) && tonRaw > 0) {
+      tonAmount = Math.round(tonRaw * 10000) / 10000;
+      if (tonAmount < 0.1 || tonAmount > 100_000) {
+        res.status(400).json({ error: 'Сумма пополнения должна быть от 0.1 до 100 000 TON.' });
+        return;
+      }
+      rubAmount = round2(tonAmount * rates.tonRubRate);
+    } else if (Number.isFinite(rubRaw) && rubRaw > 0) {
+      rubAmount = round2(rubRaw);
+      if (rubAmount < MIN_DEPOSIT_RUB || rubAmount > 1_000_000) {
+        res.status(400).json({ error: `Сумма пополнения должна быть от ${MIN_DEPOSIT_RUB} до 1 000 000 ₽.` });
+        return;
+      }
+      tonAmount = Math.max(0.1, Math.round((rubAmount / rates.tonRubRate) * 1000) / 1000);
+    } else {
+      res.status(400).json({ error: 'Укажите сумму пополнения в TON (минимум 0.1 TON).' });
       return;
     }
 
@@ -727,17 +792,21 @@ async function startServer() {
 
     cleanupOldPendingPayments();
     const address = getTonAddress();
-    const rates = await fetchMarketRates();
-    const tonAmount = Math.max(0.05, Math.round((rubAmount / rates.tonRubRate) * 1000) / 1000);
-    const nanoTon = Math.round(tonAmount * 1_000_000_000);
+    const nanoTon = String(Math.round(tonAmount * 1_000_000_000));
     const userLabel = verified ? String(verified.id) : 'tg';
     const shortRand = crypto.randomBytes(2).toString('hex').toUpperCase();
     const comment = `EG-${userLabel}-${Math.round(rubAmount)}-${shortRand}`;
     const payload = `eg_ton_${userLabel}_${Date.now()}_${shortRand}`;
 
+    const db = getDb();
+    const storedSender =
+      senderWalletRaw && isValidTonAddress(senderWalletRaw)
+        ? senderWalletRaw
+        : verified
+          ? upsertBotUser(verified).tonWallet
+          : undefined;
+
     if (verified) {
-      const db = getDb();
-      const user = upsertBotUser(verified);
       db.payments[payload] = {
         payload,
         telegramId: verified.id,
@@ -745,9 +814,7 @@ async function startServer() {
         rubAmount,
         tonAmount,
         comment,
-        senderWallet:
-          (senderWalletRaw && isValidTonAddress(senderWalletRaw) ? senderWalletRaw : user.tonWallet) ||
-          undefined,
+        senderWallet: storedSender || undefined,
         status: 'pending',
         createdAt: Date.now(),
       };
@@ -760,6 +827,7 @@ async function startServer() {
       payload,
       address,
       tonAmount,
+      nanoTon,
       rubAmount,
       tonRubRate: rates.tonRubRate,
       comment,
@@ -868,51 +936,232 @@ async function startServer() {
     }
   });
 
-  // Telegram Bot Webhook (handles /start only; Stars payments disabled)
+  // =========================================================================
+  // OFFICIAL TELEGRAM BOT HANDLER (shared by webhook AND live long-polling)
+  // Auto-registers users on /start, checks channel subscription, sets Menu Button
+  // =========================================================================
+  async function checkChannelMembership(userId: number): Promise<{
+    ok: boolean;
+    subscribed: boolean;
+    error?: string;
+  }> {
+    const channel = getChannelUsername();
+    try {
+      const result = (await telegramApi('getChatMember', {
+        chat_id: channel,
+        user_id: userId,
+      })) as { ok?: boolean; result?: { status?: string }; description?: string } | null;
+
+      if (!result?.ok || !result.result?.status) {
+        return {
+          ok: false,
+          subscribed: false,
+          error: `Не удалось проверить подписку на ${channel}. Убедитесь, что бот назначен администратором канала.`,
+        };
+      }
+      const subscribed = ['creator', 'administrator', 'member', 'restricted'].includes(
+        result.result.status
+      );
+      return { ok: true, subscribed };
+    } catch {
+      return { ok: false, subscribed: false, error: 'Ошибка соединения с Telegram API.' };
+    }
+  }
+
+  function buildMainMenuMarkup() {
+    const appUrl = getPublicWebAppUrl();
+    const channelUrl = getChannelUrl();
+    return {
+      inline_keyboard: [
+        [{ text: 'Играть', web_app: { url: appUrl } }],
+        [
+          { text: 'Канал', url: channelUrl },
+          { text: 'Проверить подписку', callback_data: 'check_sub' },
+        ],
+        [{ text: 'Профиль', callback_data: 'profile' }],
+      ],
+    };
+  }
+
+  async function buildProfileText(user: BotUserRecord): Promise<string> {
+    const rates = await fetchMarketRates();
+    const tonEquiv = Math.round((user.balanceRub / rates.tonRubRate) * 100) / 100;
+    const subStatus = user.channelSubscribed ? 'активна' : 'не оформлена';
+    const walletText = user.tonWallet
+      ? `${user.tonWallet.slice(0, 6)}...${user.tonWallet.slice(-6)}`
+      : 'не привязан';
+
+    return [
+      'Профиль EasyGames',
+      '',
+      `ID: ${user.telegramId}`,
+      user.username ? `Логин: ${user.username}` : null,
+      `Баланс: ${user.balanceRub} ₽ (${tonEquiv.toFixed(2)} TON)`,
+      `Пополнено: ${user.totalDepositedTon.toFixed(3)} TON`,
+      `Кошелёк TON: ${walletText}`,
+      `Подписка на ${getChannelUsername()}: ${subStatus}`,
+      user.banned ? 'Статус аккаунта: ограничен' : null,
+    ]
+      .filter((line) => line !== null)
+      .join('\n');
+  }
+
+  async function handleTelegramUpdate(update: {
+    message?: {
+      chat?: { id?: number; type?: string };
+      from?: { id?: number; first_name?: string; username?: string };
+      text?: string;
+    };
+    callback_query?: {
+      id?: string;
+      from?: { id?: number; first_name?: string; username?: string };
+      message?: { chat?: { id?: number } };
+      data?: string;
+    };
+  }) {
+    const channel = getChannelUsername();
+
+    // Handle inline button clicks
+    if (update.callback_query?.id && update.callback_query.from?.id) {
+      const cq = update.callback_query;
+      const from = cq.from!;
+      const chatId = cq.message?.chat?.id || from.id!;
+      const user = upsertBotUser({
+        id: from.id!,
+        firstName: from.first_name,
+        username: from.username,
+      });
+
+      if (cq.data === 'check_sub') {
+        const check = await checkChannelMembership(from.id!);
+        if (!check.ok) {
+          await telegramApi('answerCallbackQuery', {
+            callback_query_id: cq.id,
+            text: check.error || 'Не удалось проверить подписку.',
+            show_alert: true,
+          });
+          return;
+        }
+
+        user.channelSubscribed = check.subscribed;
+        let bonusText = '';
+        if (check.subscribed && !user.channelRewardClaimed) {
+          user.channelRewardClaimed = true;
+          user.balanceRub = round2(user.balanceRub + CHANNEL_REWARD_RUB);
+          pushHistory(
+            user,
+            'Подписка на канал',
+            CHANNEL_REWARD_RUB,
+            `Бонус за ${channel} (+${CHANNEL_REWARD_RUB} ₽)`
+          );
+          bonusText = ` Начислено +${CHANNEL_REWARD_RUB} ₽.`;
+        }
+        flushDbNow();
+
+        await telegramApi('answerCallbackQuery', {
+          callback_query_id: cq.id,
+          text: check.subscribed
+            ? `Подписка на ${channel} подтверждена.${bonusText}`
+            : `Подписка на ${channel} не найдена.`,
+          show_alert: !check.subscribed || Boolean(bonusText),
+        });
+
+        await telegramApi('sendMessage', {
+          chat_id: chatId,
+          text: check.subscribed
+            ? `Подписка на ${channel} подтверждена.${bonusText}\nТекущий баланс: ${user.balanceRub} ₽.`
+            : `Для получения бонуса подпишитесь на ${channel} и нажмите «Проверить подписку».`,
+          reply_markup: buildMainMenuMarkup(),
+        });
+        return;
+      }
+
+      if (cq.data === 'profile') {
+        await telegramApi('answerCallbackQuery', { callback_query_id: cq.id });
+        const text = await buildProfileText(user);
+        await telegramApi('sendMessage', {
+          chat_id: chatId,
+          text,
+          reply_markup: buildMainMenuMarkup(),
+        });
+        return;
+      }
+
+      await telegramApi('answerCallbackQuery', { callback_query_id: cq.id });
+      return;
+    }
+
+    // Handle chat commands
+    const msg = update.message;
+    if (!msg?.chat?.id || !msg.from?.id) return;
+    if (msg.chat.type && msg.chat.type !== 'private') return;
+
+    const user = upsertBotUser({
+      id: msg.from.id,
+      firstName: msg.from.first_name,
+      username: msg.from.username,
+    });
+    const text = (msg.text || '').trim();
+
+    if (text.startsWith('/start')) {
+      const check = await checkChannelMembership(msg.from.id);
+      if (check.ok) {
+        user.channelSubscribed = check.subscribed;
+        flushDbNow();
+      }
+      const subLabel = user.channelSubscribed ? 'активна' : 'не оформлена';
+      await telegramApi('sendMessage', {
+        chat_id: msg.chat.id,
+        text: [
+          'EasyGames',
+          '',
+          'Аккаунт зарегистрирован автоматически.',
+          `ID: ${user.telegramId}`,
+          `Баланс: ${user.balanceRub} ₽`,
+          `Подписка на ${channel}: ${subLabel}`,
+          '',
+          'Пополнение — напрямую через TON (Tonkeeper, Wallet).',
+          'Еженедельный кешбэк 5% доступен каждое воскресенье (МСК).',
+          '',
+          'Нажмите «Играть», чтобы открыть приложение.',
+        ].join('\n'),
+        reply_markup: buildMainMenuMarkup(),
+      });
+      return;
+    }
+
+    if (text.startsWith('/profile') || text.startsWith('/balance')) {
+      const profileText = await buildProfileText(user);
+      await telegramApi('sendMessage', {
+        chat_id: msg.chat.id,
+        text: profileText,
+        reply_markup: buildMainMenuMarkup(),
+      });
+      return;
+    }
+
+    if (text.startsWith('/channel')) {
+      await telegramApi('sendMessage', {
+        chat_id: msg.chat.id,
+        text: `Официальный канал новостей: ${channel}\n${getChannelUrl()}\n\nПосле подписки нажмите «Проверить подписку» для начисления +${CHANNEL_REWARD_RUB} ₽.`,
+        reply_markup: buildMainMenuMarkup(),
+      });
+      return;
+    }
+  }
+
+  // Telegram Bot Webhook endpoint (shares handler with polling)
   app.post('/api/bot/webhook', async (req, res) => {
     const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
     if (expectedSecret && req.headers['x-telegram-bot-api-secret-token'] !== expectedSecret) {
       res.sendStatus(403);
       return;
     }
-
-    const update = req.body as {
-      message?: {
-        chat?: { id?: number };
-        from?: { id?: number; first_name?: string; username?: string };
-        text?: string;
-      };
-    };
-
     try {
-      const msg = update.message;
-      if (msg?.chat?.id && msg.from?.id && msg.text?.startsWith('/start')) {
-        upsertBotUser({
-          id: msg.from.id,
-          firstName: msg.from.first_name,
-          username: msg.from.username,
-        });
-        const appUrl = (process.env.WEBAPP_URL || process.env.APP_URL || 'https://easy-games-neon.vercel.app').replace(
-          /\/$/,
-          ''
-        );
-        await telegramApi('sendMessage', {
-          chat_id: msg.chat.id,
-          text:
-            `Добро пожаловать в EasyGames! 🎮\n\n` +
-            `• Валюты: ₽ и TON\n` +
-            `• Пополнение напрямую через Tonkeeper\n` +
-            `• Еженедельный кешбэк 5% каждое воскресенье\n` +
-            `• Канал новостей: ${getChannelUsername()}`,
-          reply_markup: {
-            inline_keyboard: [[{ text: '🎮 Открыть EasyGames', web_app: { url: appUrl } }]],
-          },
-        });
-      }
+      await handleTelegramUpdate(req.body || {});
     } catch (err) {
       console.error('Webhook handling error:', err);
     }
-
     res.json({ ok: true });
   });
 
@@ -976,8 +1225,10 @@ async function startServer() {
         gamesPlayed: u.gamesPlayed,
         casesOpened: u.casesOpened,
         inventoryCount: u.inventory.length,
+        channelSubscribed: u.channelSubscribed,
         banned: u.banned,
         banReason: u.banReason || '',
+        createdAt: u.createdAt,
         lastSeenAt: u.lastSeenAt,
       })),
       payments,
@@ -1087,10 +1338,99 @@ async function startServer() {
     }
   }
 
+  // Configure official Telegram Menu Button ("Играть" on the left) and start safe long-polling
+  async function startTelegramBotRunner() {
+    const token = getBotToken();
+    if (!token) return;
+    const appUrl = getPublicWebAppUrl();
+
+    try {
+      await telegramApi('setMyCommands', {
+        commands: [
+          { command: 'start', description: 'Открыть меню EasyGames' },
+          { command: 'profile', description: 'Профиль и баланс' },
+          { command: 'channel', description: 'Официальный канал' },
+        ],
+      });
+
+      await telegramApi('setChatMenuButton', {
+        menu_button: {
+          type: 'web_app',
+          text: 'Играть',
+          web_app: { url: appUrl },
+        },
+      });
+      console.log(`Telegram Menu Button configured ("Играть" -> ${appUrl})`);
+    } catch (err) {
+      console.warn('Telegram bot setup warning:', err);
+    }
+
+    if (process.env.TELEGRAM_USE_POLLING === 'false') {
+      return;
+    }
+
+    try {
+      // Remove stale webhook so getUpdates polling receives /start & subscription checks instantly
+      await telegramApi('deleteWebhook', { drop_pending_updates: false });
+    } catch {
+      // ignore
+    }
+
+    botPollingActive = true;
+    let offset = 0;
+
+    const pollLoop = async () => {
+      while (botPollingActive) {
+        try {
+          const resp = (await telegramApi('getUpdates', {
+            offset,
+            timeout: 25,
+            allowed_updates: ['message', 'callback_query'],
+          })) as {
+            ok?: boolean;
+            result?: Array<{
+              update_id: number;
+              message?: {
+                chat?: { id?: number; type?: string };
+                from?: { id?: number; first_name?: string; username?: string };
+                text?: string;
+              };
+              callback_query?: {
+                id?: string;
+                from?: { id?: number; first_name?: string; username?: string };
+                message?: { chat?: { id?: number } };
+                data?: string;
+              };
+            }>;
+          } | null;
+
+          if (resp?.ok && Array.isArray(resp.result)) {
+            for (const upd of resp.result) {
+              offset = Math.max(offset, upd.update_id + 1);
+              try {
+                await handleTelegramUpdate(upd);
+              } catch (handlerErr) {
+                console.error('Telegram update error:', handlerErr);
+              }
+            }
+          } else {
+            await new Promise((r) => setTimeout(r, 3000));
+          }
+        } catch {
+          await new Promise((r) => setTimeout(r, 4000));
+        }
+      }
+    };
+
+    void pollLoop();
+  }
+
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`EasyGames server running on http://localhost:${PORT}`);
     console.log(`TON deposit address: ${getTonAddress()}`);
     console.log(`Channel: ${getChannelUsername()}`);
+    console.log(`Mini App URL: ${getPublicWebAppUrl()}`);
+    void startTelegramBotRunner();
   });
 }
 

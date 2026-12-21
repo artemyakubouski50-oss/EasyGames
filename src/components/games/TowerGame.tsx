@@ -5,11 +5,10 @@ import {
   calculateTowerMultiplier,
   formatMultiplier,
   formatRub,
-  formatTon,
-  rubToTon,
 } from '../../game/rules';
 import { playClickSound, playLoseSound, playWinSound } from '../../utils/audio';
 import { triggerHaptic } from '../../utils/storage';
+import { BetControl } from '../BetControl';
 import { GameModalShell } from '../GameModalShell';
 
 interface TowerGameProps {
@@ -22,7 +21,6 @@ interface TowerGameProps {
 }
 
 const ROWS = 5;
-const BET_OPTIONS = [10, 25, 50, 100, 250];
 
 export const TowerGame: React.FC<TowerGameProps> = ({
   balanceRub,
@@ -168,43 +166,13 @@ export const TowerGame: React.FC<TowerGameProps> = ({
         <p className="text-center text-xs font-semibold text-[#3C5C84]">{message}</p>
 
         <div className="flex flex-col gap-3 rounded-2xl border border-[#D4E3FA] bg-white p-4">
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex flex-col">
-                <span className="text-xs font-bold text-[#0B2342]">Ставка (от {MIN_BET_RUB} ₽)</span>
-                <span className="text-[11px] font-semibold text-[#506A8E] tabular-nums">
-                  ≈ {formatTon(rubToTon(Math.max(MIN_BET_RUB, bet || 0), tonRubRate))}
-                </span>
-              </div>
-              <input
-                type="number"
-                min={MIN_BET_RUB}
-                disabled={phase === 'playing'}
-                value={bet || ''}
-                onChange={(e) => setBet(Math.max(0, Math.round(Number(e.target.value) || 0)))}
-                onBlur={() => {
-                  if (bet < MIN_BET_RUB) setBet(MIN_BET_RUB);
-                }}
-                aria-label="Своя ставка в рублях"
-                className="w-24 rounded-lg border border-[#C6DDFB] bg-[#F6FAFF] px-2.5 py-1 text-right text-xs font-extrabold text-[#0B2342] tabular-nums outline-none focus:border-[#1D6FE2]"
-              />
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {BET_OPTIONS.map((amount) => (
-                <button
-                  key={amount}
-                  type="button"
-                  disabled={phase === 'playing'}
-                  onClick={() => setBet(amount)}
-                  className={`rounded-lg px-2.5 py-1.5 text-xs font-bold tabular-nums ${
-                    bet === amount ? 'bg-[#1D6FE2] text-white' : 'bg-[#EEF4FC] text-[#0B2342]'
-                  }`}
-                >
-                  {amount} ₽
-                </button>
-              ))}
-            </div>
-          </div>
+          <BetControl
+            bet={bet}
+            maxBalance={balanceRub}
+            tonRubRate={tonRubRate}
+            disabled={phase === 'playing'}
+            onChange={setBet}
+          />
 
           {phase === 'playing' ? (
             <button

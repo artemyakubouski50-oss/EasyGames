@@ -76,7 +76,13 @@ export const GIFT_IMAGES_BY_ICON: Partial<Record<GiftIconName, string>> = {
 
 export function resolveGiftImage(prize?: { id?: string; prizeId?: string; icon?: GiftIconName; image?: string }): string | undefined {
   if (!prize) return undefined;
-  if (prize.image && (prize.image.startsWith('data:') || prize.image.startsWith('http') || prize.image.startsWith('/assets/'))) {
+  if (
+    prize.image &&
+    (prize.image.startsWith('data:') ||
+      prize.image.startsWith('http') ||
+      prize.image.startsWith('/assets/') ||
+      prize.image.startsWith('/src/'))
+  ) {
     return prize.image;
   }
   const byId = prize.id ? GIFT_IMAGES_BY_ID[prize.id] : undefined;

@@ -5,24 +5,24 @@ import cardRocket from '../assets/images/card_rocket_1797788395804.jpg';
 import cardUpgrader from '../assets/images/card_upgrader_1797788396937.jpg';
 
 // Generated glossy 3D collectible renders (ES-imported so Vite bundles them cleanly into dist/)
-import nftCapImg from '../assets/images/nft_cap_1797801860197.jpg';
-import nftPeachImg from '../assets/images/nft_peach_1797801859883.jpg';
-import nftPepeImg from '../assets/images/nft_pepe_1797801859555.jpg';
-import nftShardImg from '../assets/images/nft_shard_1797801862125.jpg';
-import nftSignetImg from '../assets/images/nft_signet_1797801860242.jpg';
-import nftWatchImg from '../assets/images/nft_watch_1797801860627.jpg';
+import nftCapImg from '../assets/images/nft_cap_1797844669226.jpg';
+import nftPeachImg from '../assets/images/nft_peach_1797844669400.jpg';
+import nftPepeImg from '../assets/images/nft_pepe_1797844668154.jpg';
+import nftShardImg from '../assets/images/nft_shard_1797844670729.jpg';
+import nftSignetImg from '../assets/images/nft_signet_1797844671062.jpg';
+import nftWatchImg from '../assets/images/nft_watch_1797844669890.jpg';
 
-import tgBearImg from '../assets/images/tg_bear_1797801890297.jpg';
-import tgBouquetImg from '../assets/images/tg_bouquet_1797801890822.jpg';
-import tgCakeImg from '../assets/images/tg_cake_1797801890680.jpg';
-import tgChampagneImg from '../assets/images/tg_champagne_1797801916055.jpg';
-import tgDiamondImg from '../assets/images/tg_diamond_1797801917924.jpg';
-import tgGiftImg from '../assets/images/tg_gift_1797801890847.jpg';
-import tgHeartImg from '../assets/images/tg_heart_1797801889445.jpg';
-import tgRingImg from '../assets/images/tg_ring_1797801918387.jpg';
-import tgRocketImg from '../assets/images/tg_rocket_1797801916034.jpg';
-import tgRoseImg from '../assets/images/tg_rose_1797801892330.jpg';
-import tgTrophyImg from '../assets/images/tg_trophy_1797801918080.jpg';
+import tgBearImg from '../assets/images/tg_bear_1797844693005.jpg';
+import tgBouquetImg from '../assets/images/tg_bouquet_1797844694919.jpg';
+import tgCakeImg from '../assets/images/tg_cake_1797844695562.jpg';
+import tgChampagneImg from '../assets/images/tg_champagne_1797844720614.jpg';
+import tgDiamondImg from '../assets/images/tg_diamond_1797844721855.jpg';
+import tgGiftImg from '../assets/images/tg_gift_1797844693091.jpg';
+import tgHeartImg from '../assets/images/tg_heart_1797844693973.jpg';
+import tgRingImg from '../assets/images/tg_ring_1797844723068.jpg';
+import tgRocketImg from '../assets/images/tg_rocket_1797844721209.jpg';
+import tgRoseImg from '../assets/images/tg_rose_1797844695019.jpg';
+import tgTrophyImg from '../assets/images/tg_trophy_1797844720319.jpg';
 
 import type { CaseConfig, GameId, GiftIconName, GiftPrize } from '../types/game';
 

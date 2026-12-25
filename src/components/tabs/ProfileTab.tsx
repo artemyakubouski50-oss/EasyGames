@@ -159,83 +159,83 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
   return (
     <div className="flex flex-col gap-4 pb-8">
       {/* User header card (auto-linked Telegram ID, zero guest mode) */}
-      <div className="rounded-[26px] border border-[#CFE2FC] bg-white p-4 shadow-xs sm:p-5">
+      <div className="frost-card-elevated rounded-[24px] p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#1D6FE2] to-[#38BDF8] font-display text-lg font-extrabold text-white shadow-md">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#1D6FE2] to-[#38BDF8] font-display text-lg font-extrabold text-white shadow-md">
               {(state.user.firstName || 'E').slice(0, 1).toUpperCase()}
             </div>
-            <div>
-              <div className="flex items-center gap-1.5">
-                <h1 className="font-display text-lg font-extrabold text-[#0B2342]">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="truncate font-display text-lg font-extrabold text-[#091E3A]">
                   {state.user.firstName}
                 </h1>
                 {isAdmin && (
-                  <span className="rounded-md bg-[#0B2342] px-2 py-0.5 text-[10px] font-extrabold text-sky-300">
+                  <span className="shrink-0 rounded-md bg-[#091E3A] px-1.5 py-0.5 text-[10px] font-extrabold text-sky-300">
                     ADMIN
                   </span>
                 )}
               </div>
-              <p className="text-xs font-semibold text-[#506A8E] tabular-nums">
+              <p className="truncate text-xs font-medium text-[#526C8F] tabular-nums">
                 {state.user.id
-                  ? `Telegram ID: ${state.user.id}${state.user.username ? ` · ${state.user.username}` : ''}`
-                  : `Запустите в ${OFFICIAL_BOT_HANDLE} для авто-привязки ID`}
+                  ? `ID ${state.user.id}${state.user.username ? ` · ${state.user.username}` : ''}`
+                  : `Запустите в ${OFFICIAL_BOT_HANDLE} для авто-входа`}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={onToggleSound}
               aria-label={state.soundEnabled ? 'Выключить звук' : 'Включить звук'}
-              className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#D4E3FA] bg-[#F1F6FE] text-[#1D6FE2]"
+              className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#DCE8FA] bg-[#F4F8FF] text-[#1D6FE2] transition hover:bg-[#EAF2FF] active:scale-95"
             >
               {state.soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4 text-[#64748B]" />}
             </button>
             <button
               type="button"
               onClick={onOpenWallet}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#0098EA] px-3.5 py-2 text-xs font-extrabold text-white shadow-sm hover:bg-[#0082C8]"
+              className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0098EA] px-3.5 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-[#0082C8] active:scale-[0.98]"
             >
               <Wallet className="h-4 w-4" />
-              Пополнить TON
+              Пополнить
             </button>
           </div>
         </div>
 
-        {/* Balance stats */}
-        <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-          <div className="rounded-2xl bg-[#F4F8FF] p-3">
-            <p className="text-[10px] font-bold uppercase text-[#506A8E]">Баланс</p>
-            <p className="mt-0.5 font-display text-base font-extrabold text-[#0B2342] tabular-nums">
+        {/* Clean 4-column metric strip */}
+        <div className="mt-4 grid grid-cols-2 divide-y divide-[#E7EFFB] rounded-2xl bg-[#F4F8FF] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+          <div className="p-3">
+            <p className="text-[10px] font-bold uppercase tracking-wide text-[#526C8F]">Баланс</p>
+            <p className="mt-0.5 font-display text-base font-extrabold text-[#091E3A] tabular-nums">
               {formatRub(state.balanceRub)}
             </p>
             <p className="text-[10px] font-bold text-[#1558BD] tabular-nums">
               {formatTon(rubToTon(state.balanceRub, rates.tonRubRate))}
             </p>
           </div>
-          <div className="rounded-2xl bg-[#F4F8FF] p-3">
-            <p className="text-[10px] font-bold uppercase text-[#506A8E]">Пополнено</p>
-            <p className="mt-0.5 font-display text-base font-extrabold text-[#0B2342] tabular-nums">
+          <div className="p-3">
+            <p className="text-[10px] font-bold uppercase tracking-wide text-[#526C8F]">Пополнено</p>
+            <p className="mt-0.5 font-display text-base font-extrabold text-[#091E3A] tabular-nums">
               {formatTon(state.totalDepositedTon)}
             </p>
-            <p className="text-[10px] font-semibold text-[#506A8E] tabular-nums">
+            <p className="text-[10px] font-semibold text-[#526C8F] tabular-nums">
               {formatRub(state.totalDeposited)}
             </p>
           </div>
-          <div className="rounded-2xl bg-[#F4F8FF] p-3">
-            <p className="text-[10px] font-bold uppercase text-[#506A8E]">Выиграно</p>
+          <div className="p-3">
+            <p className="text-[10px] font-bold uppercase tracking-wide text-[#526C8F]">Выиграно</p>
             <p className="mt-0.5 font-display text-base font-extrabold text-emerald-700 tabular-nums">
               {formatRub(state.totalWon)}
             </p>
           </div>
-          <div className="rounded-2xl bg-[#F4F8FF] p-3">
-            <p className="text-[10px] font-bold uppercase text-[#506A8E]">Активность</p>
-            <p className="mt-0.5 font-display text-base font-extrabold text-[#0B2342] tabular-nums">
+          <div className="p-3">
+            <p className="text-[10px] font-bold uppercase tracking-wide text-[#526C8F]">Активность</p>
+            <p className="mt-0.5 font-display text-base font-extrabold text-[#091E3A] tabular-nums">
               {state.gamesPlayed} игр
             </p>
-            <p className="text-[10px] font-semibold text-[#506A8E] tabular-nums">
+            <p className="text-[10px] font-semibold text-[#526C8F] tabular-nums">
               {state.casesOpened} кейсов
             </p>
           </div>
@@ -246,7 +246,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
           <button
             type="button"
             onClick={onOpenAdmin}
-            className="mt-3 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#0B2342] px-4 py-2.5 text-xs font-extrabold text-white shadow-md transition hover:bg-[#15345C]"
+            className="mt-3 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#091E3A] px-4 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-[#13315C] active:scale-[0.99]"
           >
             <Shield className="h-4 w-4 text-sky-300" />
             Открыть админ-панель (ID 8424948291)
@@ -267,7 +267,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
       )}
 
       {/* Linked personal TON wallet */}
-      <div className="rounded-2xl border border-[#CFE2FC] bg-white p-4">
+      <div className="frost-card rounded-[22px] p-4">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Wallet className="h-4 w-4 text-[#0098EA]" />
@@ -303,15 +303,15 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
 
       {/* Rakeback & Weekly Sunday Cashback */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div className="flex flex-col justify-between gap-3 rounded-2xl border border-[#CFE2FC] bg-white p-4">
+        <div className="frost-card flex flex-col justify-between gap-3 rounded-[22px] p-4">
           <div>
             <span className="text-[10px] font-extrabold uppercase tracking-wide text-[#1D6FE2]">
               Доступно всегда
             </span>
-            <h3 className="mt-0.5 font-display text-base font-extrabold text-[#0B2342]">
+            <h3 className="mt-0.5 font-display text-base font-extrabold text-[#091E3A]">
               Рейкбек 1%
             </h3>
-            <p className="mt-0.5 text-xs font-medium text-[#506A8E]">
+            <p className="mt-0.5 text-xs font-medium text-[#526C8F]">
               Начисляется с каждой ставки. Забирай от 1 ₽.
             </p>
             <p className="mt-2 font-display text-xl font-extrabold text-[#1558BD] tabular-nums">
@@ -328,7 +328,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
           </button>
         </div>
 
-        <div className="flex flex-col justify-between gap-3 rounded-2xl border border-[#CFE2FC] bg-white p-4">
+        <div className="frost-card flex flex-col justify-between gap-3 rounded-[22px] p-4">
           <div>
             <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wide text-[#0B4A99]">
               <CalendarClock className="h-3.5 w-3.5" />
@@ -362,7 +362,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
       </div>
 
       {/* Single task: Subscribe to @NewsEasyGames */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#CFE2FC] bg-white p-4">
+      <div className="frost-card flex flex-wrap items-center justify-between gap-3 rounded-[22px] p-4">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EBF3FF] text-[#1D6FE2]">
             <Send className="h-5 w-5" />
@@ -406,7 +406,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
       </div>
 
       {/* Inventory with real 3D NFT & TG gift renders */}
-      <div className="rounded-2xl border border-[#CFE2FC] bg-white p-4">
+      <div className="frost-card rounded-[22px] p-4">
         <div className="mb-3 flex items-center gap-2">
           <Gift className="h-4 w-4 text-[#1D6FE2]" />
           <h2 className="font-display text-sm font-extrabold text-[#0B2342]">
@@ -457,8 +457,8 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
 
       {/* TON deposit history */}
       {payments.length > 0 && (
-        <div className="rounded-2xl border border-[#CFE2FC] bg-white p-4">
-          <h2 className="mb-2.5 font-display text-sm font-extrabold text-[#0B2342]">
+        <div className="frost-card rounded-[22px] p-4">
+          <h2 className="mb-2.5 font-display text-sm font-extrabold text-[#091E3A]">
             Пополнения TON
           </h2>
           <div className="flex flex-col gap-1.5">
@@ -468,10 +468,10 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
                 className="flex items-center justify-between gap-2 rounded-xl bg-[#F4F8FF] px-3 py-2 text-xs"
               >
                 <div>
-                  <p className="font-extrabold text-[#0B2342] tabular-nums">
+                  <p className="font-extrabold text-[#091E3A] tabular-nums">
                     {formatRub(p.rubAmount)} · {p.tonAmount} TON
                   </p>
-                  <p className="font-mono text-[10px] text-[#506A8E]">{p.comment}</p>
+                  <p className="font-mono text-[10px] text-[#526C8F]">{p.comment}</p>
                 </div>
                 <span
                   className={`rounded-lg px-2 py-0.5 text-[10px] font-extrabold ${
@@ -489,10 +489,10 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
       )}
 
       {/* Activity history */}
-      <div className="rounded-2xl border border-[#CFE2FC] bg-white p-4">
+      <div className="frost-card rounded-[22px] p-4">
         <div className="mb-2.5 flex items-center gap-2">
           <History className="h-4 w-4 text-[#1D6FE2]" />
-          <h2 className="font-display text-sm font-extrabold text-[#0B2342]">История операций</h2>
+          <h2 className="font-display text-sm font-extrabold text-[#091E3A]">История операций</h2>
         </div>
         {state.history.length === 0 ? (
           <p className="py-3 text-center text-xs font-medium text-[#506A8E]">

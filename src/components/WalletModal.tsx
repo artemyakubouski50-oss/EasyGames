@@ -304,9 +304,13 @@ export const WalletModal: React.FC<WalletModalProps> = ({
       aria-modal="true"
       aria-label="Кошелёк TON"
     >
-      <div className="relative flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-t-[28px] border border-[#CFE2FC] bg-[#F5F9FF] shadow-2xl animate-pop-in sm:rounded-[28px]">
+      <div className="relative flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-t-[28px] border border-[#DCE8FA] bg-[#F4F8FF] shadow-2xl animate-pop-in sm:rounded-[28px]">
+        {/* Mobile grab handle */}
+        <div aria-hidden="true" className="flex justify-center bg-white pt-2 sm:hidden">
+          <span className="h-1 w-10 rounded-full bg-[#DCE8FA]" />
+        </div>
         {/* Header */}
-        <header className="flex items-center justify-between border-b border-[#D8E7FC] bg-white px-5 py-3.5">
+        <header className="flex items-center justify-between border-b border-[#E3ECFA] bg-white px-5 py-3">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0098EA]/10 text-[#0098EA]">
               <Wallet className="h-5 w-5" />

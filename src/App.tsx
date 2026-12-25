@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Flame,
-  Gift,
   Home,
   PackageOpen,
   Plus,
   Trophy,
   User,
+  Wallet,
   Zap,
 } from 'lucide-react';
 import { AdminPanelModal } from './components/AdminPanelModal';
@@ -25,7 +25,7 @@ import { CasesTab } from './components/tabs/CasesTab';
 import { LeadersTab } from './components/tabs/LeadersTab';
 import { ProfileTab } from './components/tabs/ProfileTab';
 import { WalletModal } from './components/WalletModal';
-import { GAMES_CATALOG, resolveGiftImage } from './data/catalog';
+import { GAMES_CATALOG, GIFT_IMAGES_BY_ID, resolveGiftImage } from './data/catalog';
 import {
   DEFAULT_MARKET_RATES,
   TREASURY_TON_ADDRESS,
@@ -262,25 +262,27 @@ export function App() {
   }
 
   return (
-    <div className="relative min-h-screen bg-gradient-to-b from-[#F5FAFF] via-[#EFF6FF] to-[#E5F0FF] text-[#0B2342]">
+    <div className="relative min-h-screen overflow-x-hidden bg-gradient-to-b from-[#F6FAFF] via-[#F2F7FF] to-[#E8F1FF] text-[#091E3A]">
       <SnowOverlay />
 
       {/* Top header */}
-      <header className="sticky top-0 z-30 border-b border-[#D8E7FC] bg-white/90 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4">
+      <header className="sticky top-0 z-30 border-b border-[#DCE8FA] bg-white/88 backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3.5 sm:h-15 sm:px-5">
           <button
             type="button"
             onClick={() => {
               setActiveTab('home');
               playClickSound(player.soundEnabled);
             }}
-            className="flex shrink-0 items-center gap-2"
+            className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl pr-1 transition active:scale-[0.98]"
           >
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#1D6FE2] to-[#38BDF8] text-white shadow-md">
-              <Gift className="h-5 w-5" />
-            </div>
-            <span className="font-display text-lg font-extrabold tracking-tight text-[#0B2342]">
-              EasyGames
+            <img
+              src="/easygames-icon.jpg"
+              alt="EasyGames"
+              className="h-8 w-8 rounded-[10px] object-cover shadow-xs ring-1 ring-[#DCE8FA]"
+            />
+            <span className="font-display text-base font-extrabold tracking-tight text-[#091E3A] sm:text-lg">
+              Easy<span className="text-[#1D6FE2]">Games</span>
             </span>
           </button>
 
@@ -296,8 +298,10 @@ export function App() {
                     setActiveTab(id);
                     playClickSound(player.soundEnabled);
                   }}
-                  className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
-                    active ? 'bg-[#EBF3FF] text-[#1D6FE2]' : 'text-[#506A8E] hover:bg-[#F3F8FF]'
+                  className={`flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                    active
+                      ? 'bg-[#EAF2FF] text-[#1D6FE2]'
+                      : 'text-[#526C8F] hover:bg-[#F3F8FF] hover:text-[#091E3A]'
                   }`}
                 >
                   <Icon className="h-4 w-4" />
@@ -307,25 +311,25 @@ export function App() {
             })}
           </nav>
 
-          {/* Balance pill: ₽ | TON | + */}
+          {/* Balance trigger: ₽ | TON | + */}
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={() => setWalletModalTab('deposit')}
               aria-label="Открыть кошелёк TON"
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#CFE2FC] bg-[#F4F8FF] px-3 text-xs font-extrabold text-[#0B2342] tabular-nums transition hover:border-[#60A5FA]"
+              className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#D4E3FA] bg-[#F4F8FF] px-2.5 text-[11px] font-extrabold text-[#091E3A] tabular-nums transition hover:border-[#60A5FA] sm:h-10 sm:px-3 sm:text-xs"
             >
               <span>{formatRub(player.balanceRub)}</span>
-              <span className="text-[#93C5FD]">|</span>
+              <span className="h-3 w-px bg-[#CBDDF7]" aria-hidden="true" />
               <span className="text-[#1558BD]">{formatTon(tonBalance)}</span>
             </button>
             <button
               type="button"
               onClick={() => setWalletModalTab('deposit')}
               aria-label="Пополнить баланс TON"
-              className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#0098EA] text-white shadow-sm transition hover:bg-[#0082C8] active:scale-95"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0098EA] text-white shadow-[0_8px_18px_-8px_rgba(0,152,234,0.8)] transition hover:bg-[#0082C8] active:scale-95 sm:h-10 sm:w-10"
             >
-              <Plus className="h-5 w-5" />
+              <Plus className="h-4 w-4 sm:h-5 sm:w-5" />
             </button>
           </div>
         </div>
@@ -333,20 +337,104 @@ export function App() {
 
       {/* Toast notification */}
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-[60] -translate-x-1/2 rounded-xl bg-[#0B2342] px-4 py-2 text-xs font-bold text-white shadow-xl md:bottom-8">
+        <div className="fixed bottom-24 left-1/2 z-[60] max-w-[90vw] -translate-x-1/2 truncate rounded-xl bg-[#091E3A] px-4 py-2 text-xs font-bold text-white shadow-xl md:bottom-8">
           {toast}
         </div>
       )}
 
       {/* Main content */}
-      <main className="relative z-10 mx-auto max-w-6xl px-4 pb-24 pt-5 md:pb-10">
+      <main className="relative z-10 mx-auto max-w-6xl px-3.5 pb-24 pt-4 sm:px-5 sm:pt-5 md:pb-10">
         {activeTab === 'home' && (
-          <div className="flex flex-col gap-6">
+          <div className="flex flex-col gap-6 sm:gap-7">
+            {/* Hero banner with bundled 3D NFT collectibles */}
+            <section
+              aria-label="EasyGames"
+              className="hero-surface relative overflow-hidden rounded-[24px] px-5 py-5 text-white sm:rounded-[28px] sm:px-8 sm:py-7"
+            >
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -right-14 -top-14 h-48 w-48 rounded-full bg-sky-300/18 blur-2xl"
+              />
+              <div className="relative z-10 flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="max-w-lg">
+                  <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-sky-200">
+                    Telegram Mini App
+                  </p>
+                  <h1 className="mt-1.5 font-display text-2xl font-extrabold leading-[1.12] tracking-tight text-white sm:text-3xl lg:text-[34px]">
+                    Игры, кейсы и&nbsp;NFT-подарки
+                  </h1>
+                  <p className="mt-2 text-xs font-medium text-sky-100/90 tabular-nums sm:text-sm">
+                    1&nbsp;TON&nbsp;≈&nbsp;{Math.round(rates.tonRubRate)}&nbsp;₽ · Рейкбек&nbsp;1% · Кешбэк&nbsp;5% по&nbsp;воскресеньям
+                  </p>
+
+                  <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWalletModalTab('deposit');
+                        playClickSound(player.soundEnabled);
+                        triggerHaptic('light');
+                      }}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-white px-4 py-2.5 text-xs font-extrabold text-[#0B2B59] shadow-lg transition hover:bg-sky-50 active:scale-[0.98] sm:px-5 sm:text-sm"
+                    >
+                      <Wallet className="h-4 w-4 text-[#0098EA]" />
+                      Пополнить TON
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('cases');
+                        playClickSound(player.soundEnabled);
+                        triggerHaptic('light');
+                      }}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-white/25 bg-white/12 px-4 py-2.5 text-xs font-extrabold text-white backdrop-blur-xs transition hover:bg-white/20 active:scale-[0.98] sm:px-5 sm:text-sm"
+                    >
+                      <PackageOpen className="h-4 w-4 text-sky-200" />
+                      Открыть кейсы
+                    </button>
+                  </div>
+                </div>
+
+                {/* Layered 3D collectible showcase */}
+                <div className="relative flex h-28 shrink-0 items-center justify-center sm:h-36 sm:w-72">
+                  <div className="absolute left-2 top-5 h-20 w-20 -rotate-12 overflow-hidden rounded-2xl border border-white/35 bg-white/15 p-1 shadow-xl backdrop-blur-xs sm:left-0 sm:top-6 sm:h-24 sm:w-24">
+                    <img
+                      src={GIFT_IMAGES_BY_ID['nft-cap']}
+                      alt="NFT Кепка"
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full rounded-xl object-cover"
+                    />
+                  </div>
+                  <div className="animate-gentle-float relative z-10 h-24 w-24 overflow-hidden rounded-[22px] border-2 border-white/60 bg-white/20 p-1 shadow-2xl backdrop-blur-xs sm:h-28 sm:w-28">
+                    <img
+                      src={GIFT_IMAGES_BY_ID['nft-pepe']}
+                      alt="NFT Pepe"
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full rounded-[16px] object-cover"
+                    />
+                  </div>
+                  <div className="absolute right-2 top-5 h-20 w-20 rotate-12 overflow-hidden rounded-2xl border border-white/35 bg-white/15 p-1 shadow-xl backdrop-blur-xs sm:right-0 sm:top-6 sm:h-24 sm:w-24">
+                    <img
+                      src={GIFT_IMAGES_BY_ID['tg-diamond']}
+                      alt="Бриллиант TG"
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full rounded-xl object-cover"
+                    />
+                  </div>
+                </div>
+              </div>
+            </section>
+
             {/* Best games section */}
             <section aria-label="Лучшие игры">
-              <div className="mb-3 flex items-center gap-2">
-                <Flame className="h-5 w-5 text-[#1D6FE2]" />
-                <h2 className="font-display text-lg font-extrabold text-[#0B2342]">Лучшие игры</h2>
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Flame className="h-5 w-5 text-[#1D6FE2]" />
+                  <h2 className="font-display text-lg font-extrabold text-[#091E3A]">Лучшие игры</h2>
+                </div>
+                <span className="text-xs font-semibold text-[#526C8F] tabular-nums">
+                  {bestGames.length} режима
+                </span>
               </div>
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
                 {bestGames.map((game) => (
@@ -358,20 +446,23 @@ export function App() {
                       playClickSound(player.soundEnabled);
                       triggerHaptic('light');
                     }}
-                    className="group relative aspect-[16/10] w-full overflow-hidden rounded-[26px] border border-[#CFE2FC] bg-white text-left shadow-[0_14px_30px_-18px_rgba(11,35,66,0.45)] transition hover:-translate-y-0.5 hover:border-[#60A5FA]"
+                    className="game-tile group relative aspect-[16/10] w-full overflow-hidden rounded-[22px] border border-[#DCE8FA] bg-white text-left"
                   >
                     {game.image ? (
                       <img
                         src={game.image}
                         alt={game.title}
+                        referrerPolicy="no-referrer"
                         className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
                       />
                     ) : (
                       <SecondaryCardArt id={game.id} />
                     )}
-                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#071D3C]/90 via-[#071D3C]/50 to-transparent p-4">
-                      <h3 className="font-display text-lg font-extrabold text-white">{game.title}</h3>
-                      <p className="text-xs font-medium text-sky-100">{game.subtitle}</p>
+                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#061830]/95 via-[#061830]/62 to-transparent p-4 pt-10">
+                      <h3 className="font-display text-lg font-extrabold text-white drop-shadow-xs">
+                        {game.title}
+                      </h3>
+                      <p className="text-xs font-medium text-sky-100/95">{game.subtitle}</p>
                     </div>
                   </button>
                 ))}
@@ -380,58 +471,55 @@ export function App() {
 
             {/* Fast games section */}
             <section aria-label="Быстрые игры">
-              <div className="mb-3 flex items-center gap-2">
-                <Zap className="h-5 w-5 text-[#0EA5E9]" />
-                <h2 className="font-display text-lg font-extrabold text-[#0B2342]">Быстрые игры</h2>
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Zap className="h-5 w-5 text-[#0EA5E9]" />
+                  <h2 className="font-display text-lg font-extrabold text-[#091E3A]">Быстрые игры</h2>
+                </div>
+                <span className="text-xs font-semibold text-[#526C8F] tabular-nums">
+                  От 10 ₽
+                </span>
               </div>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-                {fastGames.map((game) => (
-                  <button
-                    key={game.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveGame(game.id);
-                      playClickSound(player.soundEnabled);
-                      triggerHaptic('light');
-                    }}
-                    className="group relative aspect-[4/5] w-full overflow-hidden rounded-[22px] border border-[#CFE2FC] bg-white text-left shadow-[0_12px_26px_-18px_rgba(11,35,66,0.4)] transition hover:-translate-y-0.5 hover:border-[#60A5FA]"
-                  >
-                    {game.image ? (
-                      <img
-                        src={game.image}
-                        alt={game.title}
-                        className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                      />
-                    ) : (
-                      <SecondaryCardArt id={game.id} />
-                    )}
+                {fastGames.map((game) => {
+                  const tagText = game.multiplierBadge || game.badge || (game.isNew ? 'NEW' : null);
+                  return (
+                    <button
+                      key={game.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveGame(game.id);
+                        playClickSound(player.soundEnabled);
+                        triggerHaptic('light');
+                      }}
+                      className="game-tile group relative aspect-[4/5] w-full overflow-hidden rounded-[20px] border border-[#DCE8FA] bg-white text-left"
+                    >
+                      {game.image ? (
+                        <img
+                          src={game.image}
+                          alt={game.title}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                        />
+                      ) : (
+                        <SecondaryCardArt id={game.id} />
+                      )}
 
-                    <div className="absolute left-2.5 top-2.5 flex items-center gap-1">
-                      {game.multiplierBadge && (
-                        <span className="rounded-lg bg-[#0B2342]/80 px-2 py-0.5 text-[10px] font-extrabold text-amber-300 backdrop-blur-xs">
-                          {game.multiplierBadge}
+                      {tagText && (
+                        <span className="absolute left-2.5 top-2.5 whitespace-nowrap rounded-md bg-[#091E3A]/72 px-2 py-0.5 text-[10px] font-extrabold tracking-wide text-white backdrop-blur-xs">
+                          {tagText}
                         </span>
                       )}
-                      {game.badge && (
-                        <span className="rounded-lg bg-[#1D6FE2] px-2 py-0.5 text-[10px] font-extrabold text-white">
-                          {game.badge}
-                        </span>
-                      )}
-                      {game.isNew && (
-                        <span className="rounded-lg bg-emerald-500 px-2 py-0.5 text-[10px] font-extrabold text-white">
-                          NEW
-                        </span>
-                      )}
-                    </div>
 
-                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#071D3C]/90 via-[#071D3C]/55 to-transparent p-3">
-                      <h3 className="font-display text-sm font-extrabold text-white sm:text-base">
-                        {game.title}
-                      </h3>
-                      <p className="text-[11px] font-medium text-sky-100">{game.subtitle}</p>
-                    </div>
-                  </button>
-                ))}
+                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#061830]/92 via-[#061830]/50 to-transparent p-3">
+                        <h3 className="font-display text-sm font-extrabold text-white sm:text-base">
+                          {game.title}
+                        </h3>
+                        <p className="text-[11px] font-medium text-sky-100/90">{game.subtitle}</p>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </section>
           </div>
@@ -478,7 +566,7 @@ export function App() {
       {/* Mobile bottom tab bar */}
       <nav
         aria-label="Мобильная навигация"
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-[#D8E7FC] bg-white/95 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-md md:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-[#DCE8FA] bg-white/92 px-2 pb-[max(0.45rem,env(safe-area-inset-bottom))] pt-1 backdrop-blur-md md:hidden"
       >
         <div className="mx-auto grid max-w-md grid-cols-4 gap-1">
           {NAV_ITEMS.map(({ id, label, Icon }) => {
@@ -491,12 +579,18 @@ export function App() {
                   setActiveTab(id);
                   playClickSound(player.soundEnabled);
                 }}
-                className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-extrabold transition ${
-                  active ? 'bg-[#EBF3FF] text-[#1D6FE2]' : 'text-[#506A8E]'
+                className={`relative flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[10px] font-bold transition ${
+                  active ? 'text-[#1D6FE2]' : 'text-[#526C8F]'
                 }`}
               >
-                <Icon className="h-5 w-5" />
-                {label}
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0.5 h-0.5 w-6 rounded-full bg-[#1D6FE2]"
+                  />
+                )}
+                <Icon className="h-[20px] w-[20px]" />
+                <span className="leading-none">{label}</span>
               </button>
             );
           })}

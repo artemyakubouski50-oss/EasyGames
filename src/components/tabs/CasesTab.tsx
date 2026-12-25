@@ -156,16 +156,18 @@ export const CasesTab: React.FC<CasesTabProps> = ({
 
   return (
     <div className="flex flex-col gap-5 pb-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h1 className="font-display text-2xl font-extrabold text-[#0B2342]">Кейсы EasyGames</h1>
-          <p className="text-xs font-medium text-[#506A8E]">
-            Реальные подарки Telegram и NFT с актуальным курсом в ₽ и TON
+          <h1 className="font-display text-2xl font-extrabold tracking-tight text-[#091E3A]">
+            Кейсы
+          </h1>
+          <p className="text-xs font-medium text-[#526C8F] tabular-nums">
+            Подарки Telegram и NFT · 1&nbsp;TON&nbsp;≈&nbsp;{Math.round(rates.tonRubRate)}&nbsp;₽
           </p>
         </div>
-        <div className="inline-flex items-center gap-1.5 rounded-xl border border-[#CFE2FC] bg-white px-3 py-1.5 text-xs font-bold text-[#1558BD] tabular-nums shadow-xs">
+        <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1558BD]">
           <Sparkles className="h-3.5 w-3.5" />
-          1 TON ≈ {Math.round(rates.tonRubRate)} ₽
+          Актуальный курс
         </div>
       </div>
 
@@ -188,7 +190,7 @@ export const CasesTab: React.FC<CasesTabProps> = ({
                 setOpenQty(1);
                 setStatusError(null);
               }}
-              className="group relative flex flex-col overflow-hidden rounded-[24px] border border-[#CFE2FC] bg-white text-left shadow-[0_14px_32px_-20px_rgba(11,35,66,0.35)] transition hover:-translate-y-0.5 hover:border-[#60A5FA]"
+              className="frost-card group relative flex flex-col overflow-hidden rounded-[22px] text-left transition duration-200 hover:-translate-y-0.5 hover:border-[#7CB2FB] active:scale-[0.99]"
             >
               {/* Glossy visual cover strip */}
               <div
@@ -197,15 +199,15 @@ export const CasesTab: React.FC<CasesTabProps> = ({
                   background: `linear-gradient(125deg, ${caseCfg.accentFrom}, ${caseCfg.accentTo})`,
                 }}
               >
-                <div className="absolute inset-0 bg-[radial-gradient(circle_at_75%_30%,rgba(255,255,255,0.28),transparent_58%)]" />
+                <div className="absolute inset-0 bg-[radial-gradient(circle_at_76%_28%,rgba(255,255,255,0.28),transparent_58%)]" />
                 <div className="relative z-10 min-w-0 pr-2">
-                  <span className="inline-block rounded-md bg-white/20 px-2 py-0.5 text-[10px] font-extrabold tracking-wide text-white backdrop-blur-xs">
+                  <span className="text-[10px] font-extrabold uppercase tracking-[0.12em] text-sky-100/95">
                     {caseCfg.tag}
                   </span>
-                  <h3 className="mt-1.5 font-display text-xl font-extrabold text-white drop-shadow-xs">
+                  <h3 className="mt-1 font-display text-xl font-extrabold text-white drop-shadow-xs">
                     {caseCfg.name}
                   </h3>
-                  <p className="line-clamp-1 text-[11px] font-medium text-sky-100">
+                  <p className="line-clamp-1 text-[11px] font-medium text-sky-100/90">
                     {caseCfg.subtitle}
                   </p>
                 </div>
